@@ -554,7 +554,70 @@ def maintenance_status(g):
     return "ok", d
 
 def fmt_currency(v):
-    return f"€ {int(v):,}"
+    try:
+        return f"€ {int(v):,}".replace(",", ".")
+    except Exception:
+        return "€ 0"
+
+def maintenance_total_cost(g):
+    return sum(e.get("cost", 0) or 0 for e in g.get("maintenanceLog", []))
+
+def guitar_age(g):
+    try:
+        y = int(g.get("year", 0))
+        if y > 1900:
+            return datetime.now().year - y
+    except Exception:
+        pass
+    return None
+
+def build_scheda_html(g):
+    """Scheda stampabile (HTML) di una chitarra — apribile e stampabile in PDF dal browser."""
+    rows = [
+        ("Categoria", g.get("category", "")), ("Anno", g.get("year", "")),
+        ("Seriale", g.get("serialNumber", "")), ("Fabbrica", g.get("factory", "")),
+        ("Stato", g.get("condition", "")),
+        ("Prezzo pagato", fmt_currency(g.get("pricePaid", 0))),
+        ("Valore attuale", fmt_currency(g.get("marketValue", 0))),
+        ("Body", g.get("body", "")), ("Manico", g.get("neckWood", "")),
+        ("Tastiera", g.get("fretboard", "")), ("Pickups", g.get("pickups", "")),
+        ("Hardware", g.get("hardware", "")), ("Corde", g.get("stringGauge", "")),
+        ("Ultimo setup", g.get("lastSetup", "")), ("Note", g.get("notes", "")),
+    ]
+    import html as _html
+    tr = "".join(
+        f"<tr><td class='k'>{_html.escape(str(k))}</td><td class='v'>{_html.escape(str(v))}</td></tr>"
+        for k, v in rows
+    )
+    log = sorted(g.get("maintenanceLog", []), key=lambda x: x.get("date", ""), reverse=True)
+    log_rows = "".join(
+        f"<tr><td>{_html.escape(str(e.get('date','')))}</td>"
+        f"<td>{_html.escape(str(e.get('type','')))}</td>"
+        f"<td>{_html.escape(str(e.get('notes','')))}</td>"
+        f"<td style='text-align:right'>{fmt_currency(e.get('cost',0))}</td></tr>"
+        for e in log
+    ) or "<tr><td colspan='4' style='color:#999'>Nessun intervento registrato.</td></tr>"
+    title = _html.escape(f"{g.get('brand','')} {g.get('model','')}")
+    return f"""<!DOCTYPE html><html lang='it'><head><meta charset='utf-8'>
+<title>Scheda – {title}</title>
+<style>
+body{{font-family:Georgia,'Times New Roman',serif;color:#1a1a1a;max-width:800px;margin:30px auto;padding:0 24px;}}
+h1{{font-size:24px;border-bottom:3px solid #C9A96E;padding-bottom:8px;margin-bottom:4px;}}
+.sub{{color:#777;font-size:13px;letter-spacing:1px;text-transform:uppercase;margin-bottom:22px;}}
+table{{width:100%;border-collapse:collapse;margin-bottom:26px;}}
+td{{padding:7px 10px;border-bottom:1px solid #eee;font-size:14px;vertical-align:top;}}
+td.k{{color:#999;width:170px;text-transform:uppercase;font-size:11px;letter-spacing:1px;}}
+td.v{{color:#111;}}
+h2{{font-size:15px;color:#C9A96E;text-transform:uppercase;letter-spacing:2px;margin-top:10px;}}
+th{{text-align:left;font-size:11px;color:#999;text-transform:uppercase;border-bottom:2px solid #ddd;padding:6px 10px;}}
+.log td{{font-size:13px;}}
+@media print{{body{{margin:0;}}}}
+</style></head><body>
+<h1>{title}</h1><div class='sub'>Guitar Rack & Vault Pro — Scheda strumento</div>
+<table>{tr}</table>
+<h2>Storico manutenzione</h2>
+<table class='log'><tr><th>Data</th><th>Tipo</th><th>Note</th><th style='text-align:right'>Costo</th></tr>{log_rows}</table>
+</body></html>"""
 
 # ═══════════════════════════════════════════════════════════
 #  SIDEBAR
@@ -678,6 +741,22 @@ with st.sidebar:
                        mime="application/zip", use_container_width=True)
     st.caption(f"💾 {len(guitars)} chitarre + foto")
 
+    # Export CSV della collezione
+    import csv as _csv
+    csv_buf = io.StringIO()
+    csv_fields = ["brand", "model", "category", "year", "serialNumber", "factory",
+                  "condition", "pricePaid", "marketValue", "body", "neckWood",
+                  "fretboard", "pickups", "hardware", "stringGauge", "lastSetup", "notes"]
+    writer = _csv.writer(csv_buf)
+    writer.writerow(["Marca","Modello","Categoria","Anno","Seriale","Fabbrica","Stato",
+                     "Prezzo","Valore","Body","Manico","Tastiera","Pickups","Hardware",
+                     "Corde","Ultimo Setup","Note","Spesa Manutenzione"])
+    for g in guitars:
+        writer.writerow([g.get(k, "") for k in csv_fields] + [maintenance_total_cost(g)])
+    st.download_button("📊 Esporta CSV", data=csv_buf.getvalue().encode("utf-8-sig"),
+                       file_name=f"collezione_chitarre_{datetime.now().strftime('%Y%m%d')}.csv",
+                       mime="text/csv", use_container_width=True)
+
     # Ripristino
     up_bak = st.file_uploader("📤 Ripristina ZIP", type=["zip"])
     if up_bak is not None and st.button("Sostituisci Database", type="primary", use_container_width=True):
@@ -715,8 +794,8 @@ st.markdown("<div style='width:60px; height:1px; background:linear-gradient(90de
 # ═══════════════════════════════════════════════════════════
 #  TABS PRINCIPALI
 # ═══════════════════════════════════════════════════════════
-tab_rack, tab_gallery, tab_wishlist, tab_compare = st.tabs([
-    "🎸 Rack & Manutenzione", "🖼️ Galleria", "💭 Wishlist", "⚖️ Confronto"
+tab_rack, tab_gallery, tab_wishlist, tab_compare, tab_stats = st.tabs([
+    "🎸 Rack & Manutenzione", "🖼️ Galleria", "💭 Wishlist", "⚖️ Confronto", "📊 Statistiche"
 ])
 
 with tab_rack:
@@ -838,6 +917,9 @@ with tab_rack:
     search_q = f1.text_input("🔍 Cerca marca/modello/seriale...", "").lower()
     filter_cat = f2.multiselect("🏷️ Categorie", ["Elettrica","Acustica","Classica","Basso","Altro"], default=[])
     filter_alert = f3.radio("Stato Setup", ["Tutte", "⚠️ Urgenti (>4 mesi)", "✅ In regola"], horizontal=True)
+    sort_by = st.selectbox("↕️ Ordina per",
+                           ["Più recenti aggiunte", "Marca A→Z", "Valore ↓", "Valore ↑",
+                            "Setup più vecchio", "Anno ↑", "Anno ↓"], index=0)
 
     displayed = guitars[:]
     if search_q:
@@ -848,6 +930,19 @@ with tab_rack:
         displayed = [g for g in displayed if is_overdue(g.get("lastSetup"))]
     elif filter_alert == "✅ In regola":
         displayed = [g for g in displayed if not is_overdue(g.get("lastSetup"))]
+
+    if sort_by == "Marca A→Z":
+        displayed.sort(key=lambda g: (g.get("brand","").lower(), g.get("model","").lower()))
+    elif sort_by == "Valore ↓":
+        displayed.sort(key=lambda g: g.get("marketValue",0), reverse=True)
+    elif sort_by == "Valore ↑":
+        displayed.sort(key=lambda g: g.get("marketValue",0))
+    elif sort_by == "Setup più vecchio":
+        displayed.sort(key=lambda g: days_since(g.get("lastSetup")), reverse=True)
+    elif sort_by == "Anno ↑":
+        displayed.sort(key=lambda g: g.get("year",0))
+    elif sort_by == "Anno ↓":
+        displayed.sort(key=lambda g: g.get("year",0), reverse=True)
 
     if not displayed:
         st.info("Nessuna chitarra trovata.")
@@ -920,14 +1015,27 @@ with tab_rack:
                 with t4:
                     log = g.get("maintenanceLog", [])
                     if log:
-                        for entry in sorted(log, key=lambda x: x.get("date",""), reverse=True):
-                            st.markdown(f"""
-                            <div style="border-left:2px solid rgba(201,169,110,0.25); padding-left:12px; margin-bottom:10px; animation: slideIn 0.4s ease-out;">
-                                <span style="color:#F5F0E8; font-family:'Playfair Display',serif; font-size:0.8rem; letter-spacing:1px;"><b>{entry.get('date')}</b> — {entry.get('type','Intervento').upper()}</span><br/>
-                                <span style="color:#707070; font-size:0.78rem; font-family:'Inter',sans-serif;">{entry.get('notes','')}</span>
-                                {f'<br/><span style="color:#C9A96E; font-family:JetBrains Mono,monospace; font-size:0.75rem;">€ {entry.get("cost",0)}</span>' if entry.get('cost') else ''}
-                            </div>
-                            """, unsafe_allow_html=True)
+                        tot_cost = maintenance_total_cost(g)
+                        st.caption(f"💰 Spesa totale manutenzione: {fmt_currency(tot_cost)}  ·  {len(log)} interventi")
+                        sorted_log = sorted(log, key=lambda x: x.get("date",""), reverse=True)
+                        for entry in sorted_log:
+                            lcol, dcol = st.columns([8, 1])
+                            with lcol:
+                                st.markdown(f"""
+                                <div style="border-left:2px solid rgba(201,169,110,0.25); padding-left:12px; margin-bottom:10px; animation: slideIn 0.4s ease-out;">
+                                    <span style="color:#F5F0E8; font-family:'Playfair Display',serif; font-size:0.8rem; letter-spacing:1px;"><b>{entry.get('date')}</b> — {entry.get('type','Intervento').upper()}</span><br/>
+                                    <span style="color:#707070; font-size:0.78rem; font-family:'Inter',sans-serif;">{entry.get('notes','')}</span>
+                                    {f'<br/><span style="color:#C9A96E; font-family:JetBrains Mono,monospace; font-size:0.75rem;">€ {entry.get("cost",0)}</span>' if entry.get('cost') else ''}
+                                </div>
+                                """, unsafe_allow_html=True)
+                            entry_key = f"{entry.get('date','')}_{entry.get('type','')}_{sorted_log.index(entry)}"
+                            if dcol.button("🗑️", key=f"dellog_{g['id']}_{entry_key}", help="Elimina intervento"):
+                                try:
+                                    g["maintenanceLog"].remove(entry)
+                                except ValueError:
+                                    pass
+                                set_guitars(guitars)
+                                st.rerun()
                     else:
                         st.caption("Nessun intervento registrato.")
 
@@ -968,10 +1076,11 @@ with tab_rack:
                     set_guitars(guitars)
                     st.success("Setup aggiornato!")
                     st.rerun()
-                if a3.button("📄 Scheda", key=f"card_{g['id']}"):
-                    st.download_button("Scarica JSON", data=json.dumps(g, indent=2, ensure_ascii=False),
-                                       file_name=f"{g['brand']}_{g['model']}.json", mime="application/json",
-                                       key=f"dl_{g['id']}")
+                if a3.download_button("📄 Scheda", data=build_scheda_html(g),
+                                     file_name=f"scheda_{g['brand']}_{g['model']}.html".replace(" ", "_"),
+                                     mime="text/html", key=f"card_{g['id']}",
+                                     use_container_width=True):
+                    pass
                 if a4.button("🗑️ Elimina", key=f"del_{g['id']}", type="primary"):
                     if g.get("imagePath") and os.path.exists(g["imagePath"]):
                         try: os.remove(g["imagePath"])
@@ -1231,6 +1340,84 @@ with tab_compare:
             st.warning("Seleziona due strumenti diversi.")
 
 
-# ═══════════════════════════════════════════════════════════
-#  TAB 5: BASSMAN VINTAGE AMP
-# ═══════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════
+#  TAB 5: STATISTICHE & INSIGHTS
+# ══════════════════════════════════════════════════════════
+with tab_stats:
+    st.subheader("📊 Statistiche della collezione")
+    guitars = get_guitars()
+    if not guitars:
+        st.info("Aggiungi almeno una chitarra per vedere le statistiche.")
+    else:
+        tot_val = sum(g.get("marketValue", 0) for g in guitars)
+        tot_paid = sum(g.get("pricePaid", 0) for g in guitars)
+        tot_maint = sum(maintenance_total_cost(g) for g in guitars)
+        gain = tot_val - tot_paid
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Totale investito", fmt_currency(tot_paid))
+        m2.metric("Valore attuale", fmt_currency(tot_val), delta=fmt_currency(gain))
+        m3.metric("Spesa manutenzione", fmt_currency(tot_maint))
+        m4.metric("Costo reale", fmt_currency(tot_paid + tot_maint),
+                  help="Prezzo pagato + spese di manutenzione")
+
+        st.divider()
+        colA, colB = st.columns(2)
+
+        with colA:
+            st.caption("💰 Valore per categoria")
+            cat_val = {}
+            for g in guitars:
+                c = g.get("category", "Elettrica")
+                cat_val[c] = cat_val.get(c, 0) + g.get("marketValue", 0)
+            max_cv = max(cat_val.values()) if cat_val else 1
+            html = "<div>"
+            for cat, val in sorted(cat_val.items(), key=lambda x: -x[1]):
+                pct = (val / max_cv * 100) if max_cv else 0
+                col = CATEGORY_COLORS.get(cat, "#808080")
+                html += f'''<div style="margin-bottom:12px;">
+                    <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:#C0C0C0;margin-bottom:4px;font-family:&#39;Inter&#39;,sans-serif;letter-spacing:1px;">
+                        <span>{CATEGORY_EMOJI.get(cat,"🎸")} {cat.upper()}</span>
+                        <span style="font-family:&#39;JetBrains Mono&#39;,monospace;">{fmt_currency(val)}</span>
+                    </div>
+                    <div style="width:100%;height:6px;background:#0F0F0F;border-radius:3px;overflow:hidden;">
+                        <div style="width:{pct}%;height:100%;background:linear-gradient(90deg,{col}60,{col});border-radius:3px;"></div>
+                    </div></div>'''
+            html += "</div>"
+            st.markdown(html, unsafe_allow_html=True)
+
+        with colB:
+            st.caption("📈 Miglior rivalutazione (valore meno prezzo)")
+            ranked = sorted(guitars, key=lambda g: g.get("marketValue",0) - g.get("pricePaid",0), reverse=True)
+            html = "<div>"
+            for g in ranked[:6]:
+                diff = g.get("marketValue",0) - g.get("pricePaid",0)
+                col = "#4CAF50" if diff >= 0 else "#F44336"
+                sign = "+" if diff >= 0 else ""
+                html += f'''<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(201,169,110,0.07);">
+                    <span style="color:#F5F0E8;font-size:0.82rem;font-family:&#39;Inter&#39;,sans-serif;">{g.get("brand","")} {g.get("model","")}</span>
+                    <span style="color:{col};font-family:&#39;JetBrains Mono&#39;,monospace;font-size:0.82rem;font-weight:500;">{sign}{fmt_currency(diff)}</span>
+                </div>'''
+            html += "</div>"
+            st.markdown(html, unsafe_allow_html=True)
+
+        st.divider()
+        c1, c2, c3 = st.columns(3)
+        most_val = max(guitars, key=lambda g: g.get("marketValue", 0))
+        c1.metric("💎 Più preziosa", fmt_currency(most_val.get("marketValue", 0)),
+                  help=f"{most_val.get('brand','')} {most_val.get('model','')}")
+        ages = [a for a in (guitar_age(g) for g in guitars) if a is not None]
+        c2.metric("📅 Età media", f"{round(sum(ages)/len(ages))} anni" if ages else "N/D")
+        oldest = max(guitars, key=lambda g: days_since(g.get("lastSetup")))
+        c3.metric("🔧 Setup più datato", f"{days_since(oldest.get('lastSetup'))} gg",
+                  help=f"{oldest.get('brand','')} {oldest.get('model','')}")
+
+        st.divider()
+        st.caption("⏰ Priorità manutenzione (setup più datati)")
+        for g in sorted(guitars, key=lambda g: days_since(g.get("lastSetup")), reverse=True)[:5]:
+            d = days_since(g.get("lastSetup"))
+            col = "#F44336" if d > 120 else ("#FFC107" if d > 90 else "#4CAF50")
+            st.markdown(f'''<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;margin-bottom:6px;background:rgba(201,169,110,0.03);border-radius:4px;border-left:3px solid {col};">
+                <span style="color:#F5F0E8;font-size:0.82rem;font-family:&#39;Inter&#39;,sans-serif;">{g.get("brand","")} {g.get("model","")}</span>
+                <span style="color:{col};font-family:&#39;JetBrains Mono&#39;,monospace;font-size:0.78rem;">{g.get("lastSetup","MAI")} · {d} gg fa</span>
+            </div>''', unsafe_allow_html=True)

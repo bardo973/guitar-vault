@@ -791,6 +791,55 @@ st.markdown("<h1 style='text-align:center;'>🎸 Guitar Rack & Vault Pro 🎸</h
 st.markdown("<p style='text-align:center; color:#707070; font-family:Inter; font-size:0.85rem; letter-spacing:3px; text-transform:uppercase; margin-bottom:2.5rem;'>Collezione · Inventario · Manutenzione · Wishlist</p>", unsafe_allow_html=True)
 st.markdown("<div style='width:60px; height:1px; background:linear-gradient(90deg,transparent,#C9A96E,transparent); margin:0 auto 2.5rem;'></div>", unsafe_allow_html=True)
 
+# ══════════════════════════════════════════════════════════
+#  RICERCA RAPIDA GLOBALE (marca / modello)
+# ══════════════════════════════════════════════════════════
+quick_q = st.text_input(
+    "🔍 Ricerca rapida",
+    value="",
+    placeholder="Cerca per marca o modello... (es. Fender, Strato, Les Paul)",
+    key="quick_search",
+    label_visibility="collapsed",
+)
+if quick_q.strip():
+    q = quick_q.strip().lower()
+    _all = get_guitars()
+    hits = [g for g in _all
+            if q in g.get("brand", "").lower()
+            or q in g.get("model", "").lower()
+            or q in f"{g.get('brand','')} {g.get('model','')}".lower()]
+    st.caption(f"{len(hits)} risultat{'o' if len(hits)==1 else 'i'} per “{quick_q.strip()}”")
+    if not hits:
+        st.info("Nessuna chitarra trovata. Prova con un'altra parola chiave.")
+    else:
+        for g in hits:
+            cat = g.get("category", "Elettrica")
+            cat_color = CATEGORY_COLORS.get(cat, "#808080")
+            cat_emoji = CATEGORY_EMOJI.get(cat, "🎸")
+            d = days_since(g.get("lastSetup"))
+            dcol = "#F44336" if d > 120 else ("#FFC107" if d > 90 else "#4CAF50")
+            rc1, rc2 = st.columns([1, 5])
+            with rc1:
+                ip = g.get("imagePath")
+                if ip and os.path.exists(ip):
+                    st.image(ip, use_container_width=True)
+                else:
+                    st.markdown(f"<div style='height:70px;background:linear-gradient(145deg,#141414,#0f0f0f);border-radius:4px;display:flex;align-items:center;justify-content:center;color:#505050;border:1px dashed rgba(192,192,192,0.1);'><span style='font-size:1.6rem;opacity:0.3;'>{cat_emoji}</span></div>", unsafe_allow_html=True)
+            with rc2:
+                st.markdown(f"""<div style="padding:4px 0;">
+                    <span class="cat-badge" style="background:{cat_color}12;color:{cat_color};border-color:{cat_color}40;">{cat_emoji} {cat}</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:0.72rem;color:#505050;margin-left:8px;">{g.get('year','N/D')}</span><br/>
+                    <span style="font-family:'Playfair Display',serif;font-size:1.05rem;color:#F5F0E8;letter-spacing:1px;text-transform:uppercase;font-weight:500;">{g.get('brand','')}</span>
+                    <span style="margin:0 6px;color:#C9A96E;">·</span>
+                    <span style="font-family:'Playfair Display',serif;font-size:1.1rem;color:#C9A96E;font-weight:600;">{g.get('model','')}</span><br/>
+                    <span style="font-size:0.76rem;color:#707070;font-family:'Inter',sans-serif;">
+                        Valore {fmt_currency(g.get('marketValue',0))} · Stato {g.get('condition','N/D')} ·
+                        <span style="color:{dcol};">Setup {g.get('lastSetup','MAI')} ({d} gg fa)</span>
+                    </span>
+                </div>""", unsafe_allow_html=True)
+            st.markdown("<hr style='margin:6px 0;border:none;height:1px;background:linear-gradient(90deg,transparent,rgba(201,169,110,0.12),transparent);'>", unsafe_allow_html=True)
+    st.markdown("<div style='margin-bottom:1.5rem;'></div>", unsafe_allow_html=True)
+
 # ═══════════════════════════════════════════════════════════
 #  TABS PRINCIPALI
 # ═══════════════════════════════════════════════════════════

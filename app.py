@@ -445,11 +445,23 @@ DEFAULT_GUITARS = [
 ]
 
 DEFAULT_WISHLIST = []
+DEFAULT_GEAR = []
+
+# ─── Tipi di attrezzatura (Amplificatori / Modeler / Pedali) ───
+GEAR_TYPES = ["Amplificatore", "Modeler", "Pedale"]
+GEAR_TYPE_EMOJI = {"Amplificatore": "📻", "Modeler": "🧠", "Pedale": "🎛️"}
+GEAR_TYPE_COLORS = {"Amplificatore": "#C9A96E", "Modeler": "#7FB3D5", "Pedale": "#C98A6E"}
+GEAR_TECH = {
+    "Amplificatore": ["Valvolare", "Solid State", "Ibrido", "Combo", "Testata", "Cabinet"],
+    "Modeler": ["Multi-effetto", "Profiler", "IR Loader", "Software/Plugin", "Amp Modeler"],
+    "Pedale": ["Distorsione", "Overdrive", "Fuzz", "Delay", "Reverb", "Chorus", "Modulazione", "Wah", "Compressore", "Boost", "Tuner", "Looper", "Altro"],
+}
+GEAR_CONDITIONS = ["Nuovo", "Ottimo", "Buono", "Usurato", "Da riparare"]
 
 # ─── Gestione Dati con Migrazione Legacy ───
 def load_data():
     if not os.path.exists(DB_FILE):
-        payload = {"guitars": DEFAULT_GUITARS, "wishlist": DEFAULT_WISHLIST}
+        payload = {"guitars": DEFAULT_GUITARS, "wishlist": DEFAULT_WISHLIST, "gear": DEFAULT_GEAR}
         save_data(payload)
         return payload
     try:
@@ -459,19 +471,35 @@ def load_data():
             for g in raw:
                 if "category" not in g: g["category"] = "Elettrica"
                 if "maintenanceLog" not in g: g["maintenanceLog"] = []
-            payload = {"guitars": raw, "wishlist": DEFAULT_WISHLIST}
+            payload = {"guitars": raw, "wishlist": DEFAULT_WISHLIST, "gear": DEFAULT_GEAR}
             save_data(payload)
             return payload
         if "guitars" not in raw: raw["guitars"] = []
         if "wishlist" not in raw: raw["wishlist"] = []
+        if "gear" not in raw: raw["gear"] = []
         for g in raw["guitars"]:
             if "category" not in g: g["category"] = "Elettrica"
             if "maintenanceLog" not in g: g["maintenanceLog"] = []
         for w in raw.get("wishlist", []):
             if "imagePath" not in w: w["imagePath"] = ""
+            if "gearType" not in w: w["gearType"] = "Chitarra"
+        raw["gear"] = [migrate_gear_item(x) for x in raw.get("gear", [])]
         return raw
     except Exception:
-        return {"guitars": DEFAULT_GUITARS, "wishlist": DEFAULT_WISHLIST}
+        return {"guitars": DEFAULT_GUITARS, "wishlist": DEFAULT_WISHLIST, "gear": DEFAULT_GEAR}
+
+def migrate_gear_item(x):
+    """Garantisce che ogni pezzo di attrezzatura abbia tutti i campi previsti."""
+    if "type" not in x or x.get("type") not in GEAR_TYPES:
+        x["type"] = "Pedale"
+    for k, v in [("brand", ""), ("model", ""), ("year", ""), ("serialNumber", ""),
+                 ("condition", "Ottimo"), ("purchaseDate", ""), ("pricePaid", 0),
+                 ("marketValue", 0), ("technology", ""), ("wattage", ""),
+                 ("effectType", ""), ("trueBypass", ""), ("notes", ""), ("imagePath", ""),
+                 ("location", "")]:
+        if k not in x: x[k] = v
+    if "maintenanceLog" not in x: x["maintenanceLog"] = []
+    return x
 
 def save_data(payload):
     with open(DB_FILE, "w", encoding="utf-8") as f:
@@ -499,6 +527,12 @@ if "show_wishlist_form" not in st.session_state:
     st.session_state.show_wishlist_form = False
 if "editing_wish_id" not in st.session_state:
     st.session_state.editing_wish_id = None
+if "show_gear_form" not in st.session_state:
+    st.session_state.show_gear_form = False
+if "editing_gear_id" not in st.session_state:
+    st.session_state.editing_gear_id = None
+if "gear_sel_type" not in st.session_state:
+    st.session_state.gear_sel_type = "Amplificatore"
 
 def get_guitars():
     return st.session_state.db.get("guitars", [])
@@ -506,12 +540,19 @@ def get_guitars():
 def get_wishlist():
     return st.session_state.db.get("wishlist", [])
 
+def get_gear():
+    return st.session_state.db.get("gear", [])
+
 def set_guitars(glist):
     st.session_state.db["guitars"] = glist
     save_data(st.session_state.db)
 
 def set_wishlist(wlist):
     st.session_state.db["wishlist"] = wlist
+    save_data(st.session_state.db)
+
+def set_gear(glist):
+    st.session_state.db["gear"] = glist
     save_data(st.session_state.db)
 
 # ═══════════════════════════════════════════════════════════
@@ -554,70 +595,7 @@ def maintenance_status(g):
     return "ok", d
 
 def fmt_currency(v):
-    try:
-        return f"€ {int(v):,}".replace(",", ".")
-    except Exception:
-        return "€ 0"
-
-def maintenance_total_cost(g):
-    return sum(e.get("cost", 0) or 0 for e in g.get("maintenanceLog", []))
-
-def guitar_age(g):
-    try:
-        y = int(g.get("year", 0))
-        if y > 1900:
-            return datetime.now().year - y
-    except Exception:
-        pass
-    return None
-
-def build_scheda_html(g):
-    """Scheda stampabile (HTML) di una chitarra — apribile e stampabile in PDF dal browser."""
-    rows = [
-        ("Categoria", g.get("category", "")), ("Anno", g.get("year", "")),
-        ("Seriale", g.get("serialNumber", "")), ("Fabbrica", g.get("factory", "")),
-        ("Stato", g.get("condition", "")),
-        ("Prezzo pagato", fmt_currency(g.get("pricePaid", 0))),
-        ("Valore attuale", fmt_currency(g.get("marketValue", 0))),
-        ("Body", g.get("body", "")), ("Manico", g.get("neckWood", "")),
-        ("Tastiera", g.get("fretboard", "")), ("Pickups", g.get("pickups", "")),
-        ("Hardware", g.get("hardware", "")), ("Corde", g.get("stringGauge", "")),
-        ("Ultimo setup", g.get("lastSetup", "")), ("Note", g.get("notes", "")),
-    ]
-    import html as _html
-    tr = "".join(
-        f"<tr><td class='k'>{_html.escape(str(k))}</td><td class='v'>{_html.escape(str(v))}</td></tr>"
-        for k, v in rows
-    )
-    log = sorted(g.get("maintenanceLog", []), key=lambda x: x.get("date", ""), reverse=True)
-    log_rows = "".join(
-        f"<tr><td>{_html.escape(str(e.get('date','')))}</td>"
-        f"<td>{_html.escape(str(e.get('type','')))}</td>"
-        f"<td>{_html.escape(str(e.get('notes','')))}</td>"
-        f"<td style='text-align:right'>{fmt_currency(e.get('cost',0))}</td></tr>"
-        for e in log
-    ) or "<tr><td colspan='4' style='color:#999'>Nessun intervento registrato.</td></tr>"
-    title = _html.escape(f"{g.get('brand','')} {g.get('model','')}")
-    return f"""<!DOCTYPE html><html lang='it'><head><meta charset='utf-8'>
-<title>Scheda – {title}</title>
-<style>
-body{{font-family:Georgia,'Times New Roman',serif;color:#1a1a1a;max-width:800px;margin:30px auto;padding:0 24px;}}
-h1{{font-size:24px;border-bottom:3px solid #C9A96E;padding-bottom:8px;margin-bottom:4px;}}
-.sub{{color:#777;font-size:13px;letter-spacing:1px;text-transform:uppercase;margin-bottom:22px;}}
-table{{width:100%;border-collapse:collapse;margin-bottom:26px;}}
-td{{padding:7px 10px;border-bottom:1px solid #eee;font-size:14px;vertical-align:top;}}
-td.k{{color:#999;width:170px;text-transform:uppercase;font-size:11px;letter-spacing:1px;}}
-td.v{{color:#111;}}
-h2{{font-size:15px;color:#C9A96E;text-transform:uppercase;letter-spacing:2px;margin-top:10px;}}
-th{{text-align:left;font-size:11px;color:#999;text-transform:uppercase;border-bottom:2px solid #ddd;padding:6px 10px;}}
-.log td{{font-size:13px;}}
-@media print{{body{{margin:0;}}}}
-</style></head><body>
-<h1>{title}</h1><div class='sub'>Guitar Rack & Vault Pro — Scheda strumento</div>
-<table>{tr}</table>
-<h2>Storico manutenzione</h2>
-<table class='log'><tr><th>Data</th><th>Tipo</th><th>Note</th><th style='text-align:right'>Costo</th></tr>{log_rows}</table>
-</body></html>"""
+    return f"€ {int(v):,}"
 
 # ═══════════════════════════════════════════════════════════
 #  SIDEBAR
@@ -727,6 +705,11 @@ with st.sidebar:
             if ip and os.path.exists(ip):
                 zf.write(ip, arcname=os.path.basename(ip))
                 foto_count += 1
+        for a in get_gear():
+            ip = a.get("imagePath", "")
+            if ip and os.path.exists(ip):
+                zf.write(ip, arcname=os.path.basename(ip))
+                foto_count += 1
         if os.path.exists(UPLOAD_DIR):
             for fname in os.listdir(UPLOAD_DIR):
                 fpath = os.path.join(UPLOAD_DIR, fname)
@@ -739,23 +722,7 @@ with st.sidebar:
     st.download_button("📥 Backup ZIP", data=buf,
                        file_name=f"vault_backup_{datetime.now().strftime('%Y%m%d')}.zip",
                        mime="application/zip", use_container_width=True)
-    st.caption(f"💾 {len(guitars)} chitarre + foto")
-
-    # Export CSV della collezione
-    import csv as _csv
-    csv_buf = io.StringIO()
-    csv_fields = ["brand", "model", "category", "year", "serialNumber", "factory",
-                  "condition", "pricePaid", "marketValue", "body", "neckWood",
-                  "fretboard", "pickups", "hardware", "stringGauge", "lastSetup", "notes"]
-    writer = _csv.writer(csv_buf)
-    writer.writerow(["Marca","Modello","Categoria","Anno","Seriale","Fabbrica","Stato",
-                     "Prezzo","Valore","Body","Manico","Tastiera","Pickups","Hardware",
-                     "Corde","Ultimo Setup","Note","Spesa Manutenzione"])
-    for g in guitars:
-        writer.writerow([g.get(k, "") for k in csv_fields] + [maintenance_total_cost(g)])
-    st.download_button("📊 Esporta CSV", data=csv_buf.getvalue().encode("utf-8-sig"),
-                       file_name=f"collezione_chitarre_{datetime.now().strftime('%Y%m%d')}.csv",
-                       mime="text/csv", use_container_width=True)
+    st.caption(f"💾 {len(guitars)} chitarre + {len(get_gear())} pezzi attrezzatura + foto")
 
     # Ripristino
     up_bak = st.file_uploader("📤 Ripristina ZIP", type=["zip"])
@@ -767,12 +734,15 @@ with st.sidebar:
                 jname = "vault_data.json" if "vault_data.json" in fl else [n for n in fl if n.endswith('.json')][0]
                 new_data = json.load(zf.open(jname))
                 if isinstance(new_data, list):
-                    new_data = {"guitars": new_data, "wishlist": []}
+                    new_data = {"guitars": new_data, "wishlist": [], "gear": []}
                 for g in new_data.get("guitars", []):
                     if "category" not in g: g["category"] = "Elettrica"
                     if "maintenanceLog" not in g: g["maintenanceLog"] = []
                 for w in new_data.get("wishlist", []):
                     if "imagePath" not in w: w["imagePath"] = ""
+                    if "gearType" not in w: w["gearType"] = "Chitarra"
+                if "gear" not in new_data: new_data["gear"] = []
+                new_data["gear"] = [migrate_gear_item(x) for x in new_data.get("gear", [])]
                 for name in fl:
                     if name.lower().endswith(('.jpg','.jpeg','.png','.webp')):
                         with open(os.path.join(UPLOAD_DIR, os.path.basename(name)), 'wb') as fo:
@@ -791,60 +761,11 @@ st.markdown("<h1 style='text-align:center;'>🎸 Guitar Rack & Vault Pro 🎸</h
 st.markdown("<p style='text-align:center; color:#707070; font-family:Inter; font-size:0.85rem; letter-spacing:3px; text-transform:uppercase; margin-bottom:2.5rem;'>Collezione · Inventario · Manutenzione · Wishlist</p>", unsafe_allow_html=True)
 st.markdown("<div style='width:60px; height:1px; background:linear-gradient(90deg,transparent,#C9A96E,transparent); margin:0 auto 2.5rem;'></div>", unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════════════════
-#  RICERCA RAPIDA GLOBALE (marca / modello)
-# ══════════════════════════════════════════════════════════
-quick_q = st.text_input(
-    "🔍 Ricerca rapida",
-    value="",
-    placeholder="Cerca per marca o modello... (es. Fender, Strato, Les Paul)",
-    key="quick_search",
-    label_visibility="collapsed",
-)
-if quick_q.strip():
-    q = quick_q.strip().lower()
-    _all = get_guitars()
-    hits = [g for g in _all
-            if q in g.get("brand", "").lower()
-            or q in g.get("model", "").lower()
-            or q in f"{g.get('brand','')} {g.get('model','')}".lower()]
-    st.caption(f"{len(hits)} risultat{'o' if len(hits)==1 else 'i'} per “{quick_q.strip()}”")
-    if not hits:
-        st.info("Nessuna chitarra trovata. Prova con un'altra parola chiave.")
-    else:
-        for g in hits:
-            cat = g.get("category", "Elettrica")
-            cat_color = CATEGORY_COLORS.get(cat, "#808080")
-            cat_emoji = CATEGORY_EMOJI.get(cat, "🎸")
-            d = days_since(g.get("lastSetup"))
-            dcol = "#F44336" if d > 120 else ("#FFC107" if d > 90 else "#4CAF50")
-            rc1, rc2 = st.columns([1, 5])
-            with rc1:
-                ip = g.get("imagePath")
-                if ip and os.path.exists(ip):
-                    st.image(ip, use_container_width=True)
-                else:
-                    st.markdown(f"<div style='height:70px;background:linear-gradient(145deg,#141414,#0f0f0f);border-radius:4px;display:flex;align-items:center;justify-content:center;color:#505050;border:1px dashed rgba(192,192,192,0.1);'><span style='font-size:1.6rem;opacity:0.3;'>{cat_emoji}</span></div>", unsafe_allow_html=True)
-            with rc2:
-                st.markdown(f"""<div style="padding:4px 0;">
-                    <span class="cat-badge" style="background:{cat_color}12;color:{cat_color};border-color:{cat_color}40;">{cat_emoji} {cat}</span>
-                    <span style="font-family:'JetBrains Mono',monospace;font-size:0.72rem;color:#505050;margin-left:8px;">{g.get('year','N/D')}</span><br/>
-                    <span style="font-family:'Playfair Display',serif;font-size:1.05rem;color:#F5F0E8;letter-spacing:1px;text-transform:uppercase;font-weight:500;">{g.get('brand','')}</span>
-                    <span style="margin:0 6px;color:#C9A96E;">·</span>
-                    <span style="font-family:'Playfair Display',serif;font-size:1.1rem;color:#C9A96E;font-weight:600;">{g.get('model','')}</span><br/>
-                    <span style="font-size:0.76rem;color:#707070;font-family:'Inter',sans-serif;">
-                        Valore {fmt_currency(g.get('marketValue',0))} · Stato {g.get('condition','N/D')} ·
-                        <span style="color:{dcol};">Setup {g.get('lastSetup','MAI')} ({d} gg fa)</span>
-                    </span>
-                </div>""", unsafe_allow_html=True)
-            st.markdown("<hr style='margin:6px 0;border:none;height:1px;background:linear-gradient(90deg,transparent,rgba(201,169,110,0.12),transparent);'>", unsafe_allow_html=True)
-    st.markdown("<div style='margin-bottom:1.5rem;'></div>", unsafe_allow_html=True)
-
 # ═══════════════════════════════════════════════════════════
 #  TABS PRINCIPALI
 # ═══════════════════════════════════════════════════════════
-tab_rack, tab_gallery, tab_wishlist, tab_compare, tab_stats = st.tabs([
-    "🎸 Rack & Manutenzione", "🖼️ Galleria", "💭 Wishlist", "⚖️ Confronto", "📊 Statistiche"
+tab_rack, tab_gallery, tab_gear, tab_wishlist, tab_compare = st.tabs([
+    "🎸 Rack & Manutenzione", "🖼️ Galleria", "🎚️ Attrezzatura", "💭 Wishlist", "⚖️ Confronto"
 ])
 
 with tab_rack:
@@ -966,9 +887,6 @@ with tab_rack:
     search_q = f1.text_input("🔍 Cerca marca/modello/seriale...", "").lower()
     filter_cat = f2.multiselect("🏷️ Categorie", ["Elettrica","Acustica","Classica","Basso","Altro"], default=[])
     filter_alert = f3.radio("Stato Setup", ["Tutte", "⚠️ Urgenti (>4 mesi)", "✅ In regola"], horizontal=True)
-    sort_by = st.selectbox("↕️ Ordina per",
-                           ["Più recenti aggiunte", "Marca A→Z", "Valore ↓", "Valore ↑",
-                            "Setup più vecchio", "Anno ↑", "Anno ↓"], index=0)
 
     displayed = guitars[:]
     if search_q:
@@ -979,19 +897,6 @@ with tab_rack:
         displayed = [g for g in displayed if is_overdue(g.get("lastSetup"))]
     elif filter_alert == "✅ In regola":
         displayed = [g for g in displayed if not is_overdue(g.get("lastSetup"))]
-
-    if sort_by == "Marca A→Z":
-        displayed.sort(key=lambda g: (g.get("brand","").lower(), g.get("model","").lower()))
-    elif sort_by == "Valore ↓":
-        displayed.sort(key=lambda g: g.get("marketValue",0), reverse=True)
-    elif sort_by == "Valore ↑":
-        displayed.sort(key=lambda g: g.get("marketValue",0))
-    elif sort_by == "Setup più vecchio":
-        displayed.sort(key=lambda g: days_since(g.get("lastSetup")), reverse=True)
-    elif sort_by == "Anno ↑":
-        displayed.sort(key=lambda g: g.get("year",0))
-    elif sort_by == "Anno ↓":
-        displayed.sort(key=lambda g: g.get("year",0), reverse=True)
 
     if not displayed:
         st.info("Nessuna chitarra trovata.")
@@ -1064,27 +969,14 @@ with tab_rack:
                 with t4:
                     log = g.get("maintenanceLog", [])
                     if log:
-                        tot_cost = maintenance_total_cost(g)
-                        st.caption(f"💰 Spesa totale manutenzione: {fmt_currency(tot_cost)}  ·  {len(log)} interventi")
-                        sorted_log = sorted(log, key=lambda x: x.get("date",""), reverse=True)
-                        for entry in sorted_log:
-                            lcol, dcol = st.columns([8, 1])
-                            with lcol:
-                                st.markdown(f"""
-                                <div style="border-left:2px solid rgba(201,169,110,0.25); padding-left:12px; margin-bottom:10px; animation: slideIn 0.4s ease-out;">
-                                    <span style="color:#F5F0E8; font-family:'Playfair Display',serif; font-size:0.8rem; letter-spacing:1px;"><b>{entry.get('date')}</b> — {entry.get('type','Intervento').upper()}</span><br/>
-                                    <span style="color:#707070; font-size:0.78rem; font-family:'Inter',sans-serif;">{entry.get('notes','')}</span>
-                                    {f'<br/><span style="color:#C9A96E; font-family:JetBrains Mono,monospace; font-size:0.75rem;">€ {entry.get("cost",0)}</span>' if entry.get('cost') else ''}
-                                </div>
-                                """, unsafe_allow_html=True)
-                            entry_key = f"{entry.get('date','')}_{entry.get('type','')}_{sorted_log.index(entry)}"
-                            if dcol.button("🗑️", key=f"dellog_{g['id']}_{entry_key}", help="Elimina intervento"):
-                                try:
-                                    g["maintenanceLog"].remove(entry)
-                                except ValueError:
-                                    pass
-                                set_guitars(guitars)
-                                st.rerun()
+                        for entry in sorted(log, key=lambda x: x.get("date",""), reverse=True):
+                            st.markdown(f"""
+                            <div style="border-left:2px solid rgba(201,169,110,0.25); padding-left:12px; margin-bottom:10px; animation: slideIn 0.4s ease-out;">
+                                <span style="color:#F5F0E8; font-family:'Playfair Display',serif; font-size:0.8rem; letter-spacing:1px;"><b>{entry.get('date')}</b> — {entry.get('type','Intervento').upper()}</span><br/>
+                                <span style="color:#707070; font-size:0.78rem; font-family:'Inter',sans-serif;">{entry.get('notes','')}</span>
+                                {f'<br/><span style="color:#C9A96E; font-family:JetBrains Mono,monospace; font-size:0.75rem;">€ {entry.get("cost",0)}</span>' if entry.get('cost') else ''}
+                            </div>
+                            """, unsafe_allow_html=True)
                     else:
                         st.caption("Nessun intervento registrato.")
 
@@ -1125,11 +1017,10 @@ with tab_rack:
                     set_guitars(guitars)
                     st.success("Setup aggiornato!")
                     st.rerun()
-                if a3.download_button("📄 Scheda", data=build_scheda_html(g),
-                                     file_name=f"scheda_{g['brand']}_{g['model']}.html".replace(" ", "_"),
-                                     mime="text/html", key=f"card_{g['id']}",
-                                     use_container_width=True):
-                    pass
+                if a3.button("📄 Scheda", key=f"card_{g['id']}"):
+                    st.download_button("Scarica JSON", data=json.dumps(g, indent=2, ensure_ascii=False),
+                                       file_name=f"{g['brand']}_{g['model']}.json", mime="application/json",
+                                       key=f"dl_{g['id']}")
                 if a4.button("🗑️ Elimina", key=f"del_{g['id']}", type="primary"):
                     if g.get("imagePath") and os.path.exists(g["imagePath"]):
                         try: os.remove(g["imagePath"])
@@ -1222,8 +1113,11 @@ with tab_wishlist:
                 w1, w2, w3 = st.columns(3)
                 w_brand = w1.text_input("Marca *", value=wsel["brand"] if wsel else "")
                 w_model = w2.text_input("Modello *", value=wsel["model"] if wsel else "")
-                w_cat = w3.selectbox("Categoria", ["Elettrica","Acustica","Classica","Basso","Altro"],
-                                     index=["Elettrica","Acustica","Classica","Basso","Altro"].index(wsel.get("category","Elettrica")) if wsel else 0)
+                wish_cat_opts = ["Elettrica", "Acustica", "Classica", "Basso", "Altro"] + GEAR_TYPES
+                w_cur_cat = (wsel.get("category", "Elettrica") if wsel else "Elettrica")
+                w_cat = w3.selectbox("Categoria / Tipo gear", wish_cat_opts,
+                                     index=wish_cat_opts.index(w_cur_cat) if w_cur_cat in wish_cat_opts else 0,
+                                     key="wish_cat_sel")
                 w4, w5, w6 = st.columns(3)
                 w_budget = w4.number_input("Budget €", 0, value=int(wsel.get("budget",0)) if wsel else 0)
                 w_priority = w5.selectbox("Priorità", ["Alta","Media","Bassa"],
@@ -1239,6 +1133,7 @@ with tab_wishlist:
                             w_img = save_image(w_upload, wid, prefix="w_")
                         new_w = {
                             "id": wid, "brand": w_brand, "model": w_model, "category": w_cat,
+                            "gearType": w_cat if w_cat in GEAR_TYPES else "Chitarra",
                             "budget": w_budget, "priority": w_priority, "year": w_year,
                             "notes": w_notes, "imagePath": w_img
                         }
@@ -1304,32 +1199,49 @@ with tab_wishlist:
                         st.rerun()
                     # Pulsante "Acquistato" per spostare in collezione
                     if a3.button("🛒 Acquistato!", key=f"wbuy_{w['id']}"):
-                        # Sposta in collezione con dati base
-                        new_g = {
-                            "id": f"g-{int(datetime.now().timestamp())}",
-                            "brand": w["brand"],
-                            "model": w["model"],
-                            "category": w.get("category", "Elettrica"),
-                            "year": w.get("year", 2024),
-                            "serialNumber": "",
-                            "factory": "",
-                            "condition": "Ottimo",
-                            "pricePaid": w.get("budget", 0),
-                            "marketValue": w.get("budget", 0),
-                            "body": "", "neckWood": "", "fretboard": "",
-                            "pickups": "", "hardware": "",
-                            "stringGauge": "",
-                            "lastSetup": datetime.now().strftime("%Y-%m-%d"),
-                            "notes": f"Acquistato dalla wishlist. {w.get('notes','')}",
-                            "imagePath": w.get("imagePath", ""),
-                            "maintenanceLog": []
-                        }
-                        guitars = get_guitars()
-                        guitars.append(new_g)
-                        set_guitars(guitars)
-                        # Rimuovi da wishlist
+                        cat = w.get("category", "Elettrica")
+                        is_gear = cat in GEAR_TYPES
+                        new_id = (f"a-{int(datetime.now().timestamp())}" if is_gear else f"g-{int(datetime.now().timestamp())}")
+                        if is_gear:
+                            new_a = {
+                                "id": new_id, "type": cat,
+                                "brand": w["brand"], "model": w["model"],
+                                "year": str(w.get("year", "")), "serialNumber": "",
+                                "condition": "Ottimo",
+                                "purchaseDate": datetime.now().strftime("%Y-%m-%d"),
+                                "pricePaid": w.get("budget", 0), "marketValue": w.get("budget", 0),
+                                "technology": "", "wattage": "", "effectType": "",
+                                "trueBypass": "", "location": "",
+                                "notes": f"Acquistato dalla wishlist. {w.get('notes','')}",
+                                "imagePath": w.get("imagePath", ""),
+                                "maintenanceLog": []
+                            }
+                            gl = get_gear(); gl.append(new_a); set_gear(gl)
+                        else:
+                            new_g = {
+                                "id": new_id,
+                                "brand": w["brand"],
+                                "model": w["model"],
+                                "category": cat,
+                                "year": w.get("year", 2024),
+                                "serialNumber": "",
+                                "factory": "",
+                                "condition": "Ottimo",
+                                "pricePaid": w.get("budget", 0),
+                                "marketValue": w.get("budget", 0),
+                                "body": "", "neckWood": "", "fretboard": "",
+                                "pickups": "", "hardware": "",
+                                "stringGauge": "",
+                                "lastSetup": datetime.now().strftime("%Y-%m-%d"),
+                                "notes": f"Acquistato dalla wishlist. {w.get('notes','')}",
+                                "imagePath": w.get("imagePath", ""),
+                                "maintenanceLog": []
+                            }
+                            guitars = get_guitars()
+                            guitars.append(new_g)
+                            set_guitars(guitars)
                         set_wishlist([x for x in wishlist if x["id"] != w["id"]])
-                        st.success(f"🎸 {w['brand']} {w['model']} aggiunto alla collezione!")
+                        st.success(f"✅ {w['brand']} {w['model']} aggiunto a " + ("Attrezzatura!" if is_gear else "collezione!"))
                         st.rerun()
                 
                 st.markdown('</div>', unsafe_allow_html=True)
@@ -1389,84 +1301,269 @@ with tab_compare:
             st.warning("Seleziona due strumenti diversi.")
 
 
-# ══════════════════════════════════════════════════════════
-#  TAB 5: STATISTICHE & INSIGHTS
-# ══════════════════════════════════════════════════════════
-with tab_stats:
-    st.subheader("📊 Statistiche della collezione")
-    guitars = get_guitars()
-    if not guitars:
-        st.info("Aggiungi almeno una chitarra per vedere le statistiche.")
-    else:
-        tot_val = sum(g.get("marketValue", 0) for g in guitars)
-        tot_paid = sum(g.get("pricePaid", 0) for g in guitars)
-        tot_maint = sum(maintenance_total_cost(g) for g in guitars)
-        gain = tot_val - tot_paid
+# ═══════════════════════════════════════════════════════════
+#  TAB 3.5: ATTREZZATURA (Amplificatori · Modeler · Pedali)
+# ═══════════════════════════════════════════════════════════
+with tab_gear:
+    st.subheader("🎚️ Attrezzatura — Amplificatori · Modeler · Pedali")
+    st.caption("Resoconto dettagliato di ampli, modeler e pedali: foto, valore, stato e storico interventi.")
 
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Totale investito", fmt_currency(tot_paid))
-        m2.metric("Valore attuale", fmt_currency(tot_val), delta=fmt_currency(gain))
-        m3.metric("Spesa manutenzione", fmt_currency(tot_maint))
-        m4.metric("Costo reale", fmt_currency(tot_paid + tot_maint),
-                  help="Prezzo pagato + spese di manutenzione")
+    gear = get_gear()
 
+    # Selettore tipo con tasti rapidi
+    st.markdown("**Filtra per tipo:**")
+    gsel_cols = st.columns(3)
+    for i, t in enumerate(GEAR_TYPES):
+        n_t = len([a for a in gear if a.get("type") == t])
+        with gsel_cols[i]:
+            active = st.session_state.gear_sel_type == t
+            label = f"{GEAR_TYPE_EMOJI[t]} {t} ({n_t})"
+            if st.button(label, use_container_width=True,
+                         type="primary" if active else "secondary",
+                         key=f"gearsel_{t}"):
+                st.session_state.gear_sel_type = t
+                st.rerun()
+
+    sel_type = st.session_state.gear_sel_type
+
+    # Metriche rapide sul tipo selezionato
+    gear_of_type = [a for a in gear if a.get("type") == sel_type]
+    plural_map = {"Amplificatore": "Amplificatori", "Modeler": "Modeler", "Pedale": "Pedali"}
+    m1, m2, m3, m4 = st.columns([1.4, 1.8, 1.8, 1.4])
+    m1.metric(plural_map.get(sel_type, sel_type), len(gear_of_type))
+    m2.metric("Valore tot.", fmt_currency(sum(a.get("marketValue", 0) for a in gear_of_type)))
+    spent = sum(a.get("pricePaid", 0) for a in gear_of_type)
+    tot_val = sum(a.get("marketValue", 0) for a in gear_of_type)
+    m3.metric("Valore", fmt_currency(tot_val), delta=fmt_currency(tot_val - spent))
+    with m4:
+        st.write("")
+        if st.button("➕ Aggiungi", use_container_width=True, type="primary", key="gear_add_btn"):
+            st.session_state.show_gear_form = True
+            st.session_state.editing_gear_id = None
+            st.rerun()
+
+    st.divider()
+
+    # ─── FORM ATTREZZATURA ───
+    if st.session_state.show_gear_form:
+        asel = None
+        aidx = None
+        if st.session_state.editing_gear_id:
+            for i, a in enumerate(gear):
+                if a["id"] == st.session_state.editing_gear_id:
+                    asel, aidx = a, i
+                    break
+        with st.container(border=True):
+            ch, cl = st.columns([4, 1])
+            ch.subheader("✏️ Modifica pezzo" if asel else "➕ Nuovo pezzo di attrezzatura")
+            if cl.button("❌ Chiudi", use_container_width=True, key="gear_close"):
+                st.session_state.show_gear_form = False
+                st.session_state.editing_gear_id = None
+                st.rerun()
+
+            with st.form("gear_form"):
+                a_photo = st.file_uploader("📷 Foto", type=["jpg", "jpeg", "png", "webp"], key="gear_photo")
+
+                g1, g2, g3 = st.columns(3)
+                atype_idx = GEAR_TYPES.index(asel.get("type")) if asel and asel.get("type") in GEAR_TYPES else GEAR_TYPES.index(sel_type)
+                a_type = g1.selectbox("Tipo *", GEAR_TYPES, index=atype_idx, key="gear_type_sel")
+                a_brand = g2.text_input("Marca *", value=asel["brand"] if asel else "", key="gear_brand")
+                a_model = g3.text_input("Modello *", value=asel["model"] if asel else "", key="gear_model")
+
+                g4, g5, g6 = st.columns(3)
+                a_year = g4.text_input("Anno", value=str(asel.get("year", "")) if asel else "", key="gear_year")
+                a_serial = g5.text_input("Seriale", value=asel.get("serialNumber", "") if asel else "", key="gear_serial")
+                cond_idx = GEAR_CONDITIONS.index(asel.get("condition")) if asel and asel.get("condition") in GEAR_CONDITIONS else 1
+                a_cond = g6.selectbox("Stato", GEAR_CONDITIONS, index=cond_idx, key="gear_cond")
+
+                g7, g8, g9 = st.columns(3)
+                default_pd = datetime.now().date()
+                if asel and asel.get("purchaseDate"):
+                    try: default_pd = datetime.strptime(asel["purchaseDate"], "%Y-%m-%d").date()
+                    except: pass
+                a_pdate = g7.date_input("Data acquisto", value=default_pd, key="gear_pdate")
+                a_price = g8.number_input("Prezzo pagato €", 0, value=int(asel.get("pricePaid", 0)) if asel else 0, key="gear_price")
+                a_value = g9.number_input("Valore attuale €", 0, value=int(asel.get("marketValue", 0)) if asel else 0, key="gear_value")
+
+                st.markdown("#### Specifiche")
+                tech_opts = [""] + GEAR_TECH.get(a_type, [])
+                tech_idx = tech_opts.index(asel.get("technology")) if asel and asel.get("technology") in tech_opts else 0
+                s1, s2, s3 = st.columns(3)
+                a_tech = s1.selectbox("Tipologia / Effetto", tech_opts, index=tech_idx, key=f"gear_tech_{a_type}")
+                a_watt = s2.text_input("Potenza (W) / Dettagli", value=asel.get("wattage", "") if asel else "", key="gear_watt")
+                bypass_idx = ["", "Sì", "No"].index(asel.get("trueBypass")) if asel and asel.get("trueBypass") in ["", "Sì", "No"] else 0
+                a_bypass = s3.selectbox("True Bypass", ["", "Sì", "No"], index=bypass_idx, key="gear_bypass")
+
+                s4, s5 = st.columns(2)
+                a_loc = s4.text_input("Posizione / Collocazione", value=asel.get("location", "") if asel else "", key="gear_loc")
+                a_notes = s5.text_input("Note", value=asel.get("notes", "") if asel else "", key="gear_notes")
+
+                if st.form_submit_button("💾 Salva" if asel else "➕ Aggiungi"):
+                    if a_brand and a_model:
+                        aid = asel["id"] if asel else f"a-{int(datetime.now().timestamp())}"
+                        a_img = asel.get("imagePath", "") if asel else ""
+                        if a_photo is not None:
+                            a_img = save_image(a_photo, aid, prefix="a_")
+                        new_a = {
+                            "id": aid, "type": a_type, "brand": a_brand, "model": a_model,
+                            "year": a_year, "serialNumber": a_serial, "condition": a_cond,
+                            "purchaseDate": a_pdate.strftime("%Y-%m-%d"),
+                            "pricePaid": a_price, "marketValue": a_value,
+                            "technology": a_tech, "wattage": a_watt, "effectType": a_tech,
+                            "trueBypass": a_bypass, "location": a_loc, "notes": a_notes,
+                            "imagePath": a_img,
+                            "maintenanceLog": asel.get("maintenanceLog", []) if asel else []
+                        }
+                        if asel:
+                            gear[aidx] = new_a
+                            st.success(f"Modifiche a {a_brand} {a_model} salvate!")
+                        else:
+                            gear.append(new_a)
+                            st.success(f"{a_type} {a_brand} {a_model} aggiunto!")
+                        set_gear(gear)
+                        st.session_state.gear_sel_type = a_type
+                        st.session_state.show_gear_form = False
+                        st.session_state.editing_gear_id = None
+                        st.rerun()
+                    else:
+                        st.error("Inserisci almeno Marca e Modello.")
         st.divider()
-        colA, colB = st.columns(2)
 
-        with colA:
-            st.caption("💰 Valore per categoria")
-            cat_val = {}
-            for g in guitars:
-                c = g.get("category", "Elettrica")
-                cat_val[c] = cat_val.get(c, 0) + g.get("marketValue", 0)
-            max_cv = max(cat_val.values()) if cat_val else 1
-            html = "<div>"
-            for cat, val in sorted(cat_val.items(), key=lambda x: -x[1]):
-                pct = (val / max_cv * 100) if max_cv else 0
-                col = CATEGORY_COLORS.get(cat, "#808080")
-                html += f'''<div style="margin-bottom:12px;">
-                    <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:#C0C0C0;margin-bottom:4px;font-family:&#39;Inter&#39;,sans-serif;letter-spacing:1px;">
-                        <span>{CATEGORY_EMOJI.get(cat,"🎸")} {cat.upper()}</span>
-                        <span style="font-family:&#39;JetBrains Mono&#39;,monospace;">{fmt_currency(val)}</span>
-                    </div>
-                    <div style="width:100%;height:6px;background:#0F0F0F;border-radius:3px;overflow:hidden;">
-                        <div style="width:{pct}%;height:100%;background:linear-gradient(90deg,{col}60,{col});border-radius:3px;"></div>
-                    </div></div>'''
-            html += "</div>"
-            st.markdown(html, unsafe_allow_html=True)
+    # ─── FILTRI ATTREZZATURA ───
+    gf1, gf2 = st.columns([3, 2])
+    g_search = gf1.text_input("🔍 Cerca marca/modello/seriale...", "", key="gear_search").lower()
+    g_conds = gf2.multiselect("Stato", GEAR_CONDITIONS, default=[], key="gear_cond_filter")
 
-        with colB:
-            st.caption("📈 Miglior rivalutazione (valore meno prezzo)")
-            ranked = sorted(guitars, key=lambda g: g.get("marketValue",0) - g.get("pricePaid",0), reverse=True)
-            html = "<div>"
-            for g in ranked[:6]:
-                diff = g.get("marketValue",0) - g.get("pricePaid",0)
-                col = "#4CAF50" if diff >= 0 else "#F44336"
-                sign = "+" if diff >= 0 else ""
-                html += f'''<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(201,169,110,0.07);">
-                    <span style="color:#F5F0E8;font-size:0.82rem;font-family:&#39;Inter&#39;,sans-serif;">{g.get("brand","")} {g.get("model","")}</span>
-                    <span style="color:{col};font-family:&#39;JetBrains Mono&#39;,monospace;font-size:0.82rem;font-weight:500;">{sign}{fmt_currency(diff)}</span>
-                </div>'''
-            html += "</div>"
-            st.markdown(html, unsafe_allow_html=True)
+    g_displayed = [a for a in gear if a.get("type") == sel_type]
+    if g_search:
+        g_displayed = [a for a in g_displayed if g_search in a.get("brand", "").lower()
+                       or g_search in a.get("model", "").lower()
+                       or g_search in a.get("serialNumber", "").lower()]
+    if g_conds:
+        g_displayed = [a for a in g_displayed if a.get("condition", "Ottimo") in g_conds]
 
-        st.divider()
-        c1, c2, c3 = st.columns(3)
-        most_val = max(guitars, key=lambda g: g.get("marketValue", 0))
-        c1.metric("💎 Più preziosa", fmt_currency(most_val.get("marketValue", 0)),
-                  help=f"{most_val.get('brand','')} {most_val.get('model','')}")
-        ages = [a for a in (guitar_age(g) for g in guitars) if a is not None]
-        c2.metric("📅 Età media", f"{round(sum(ages)/len(ages))} anni" if ages else "N/D")
-        oldest = max(guitars, key=lambda g: days_since(g.get("lastSetup")))
-        c3.metric("🔧 Setup più datato", f"{days_since(oldest.get('lastSetup'))} gg",
-                  help=f"{oldest.get('brand','')} {oldest.get('model','')}")
+    if not g_displayed:
+        st.info(f"Nessun {sel_type.lower()} in archivio. Aggiungine uno con il pulsante ➕ Aggiungi.")
 
-        st.divider()
-        st.caption("⏰ Priorità manutenzione (setup più datati)")
-        for g in sorted(guitars, key=lambda g: days_since(g.get("lastSetup")), reverse=True)[:5]:
-            d = days_since(g.get("lastSetup"))
-            col = "#F44336" if d > 120 else ("#FFC107" if d > 90 else "#4CAF50")
-            st.markdown(f'''<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;margin-bottom:6px;background:rgba(201,169,110,0.03);border-radius:4px;border-left:3px solid {col};">
-                <span style="color:#F5F0E8;font-size:0.82rem;font-family:&#39;Inter&#39;,sans-serif;">{g.get("brand","")} {g.get("model","")}</span>
-                <span style="color:{col};font-family:&#39;JetBrains Mono&#39;,monospace;font-size:0.78rem;">{g.get("lastSetup","MAI")} · {d} gg fa</span>
-            </div>''', unsafe_allow_html=True)
+    for i, a in enumerate(g_displayed):
+        a_color = GEAR_TYPE_COLORS.get(a.get("type", "Pedale"), "#C9A96E")
+        a_emoji = GEAR_TYPE_EMOJI.get(a.get("type", "Pedale"), "🎛️")
+        stagger_class = f"stagger-{(i % 6) + 1}"
+
+        with st.container(border=True):
+            st.markdown(f'<div class="{stagger_class}">', unsafe_allow_html=True)
+            cimg, cinfo = st.columns([1, 3])
+            with cimg:
+                ip = a.get("imagePath")
+                if ip and os.path.exists(ip):
+                    st.image(ip, use_container_width=True)
+                else:
+                    st.markdown(f"""
+                    <div style='height:170px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; border:1px dashed rgba(192,192,192,0.1);'>
+                        <span style="font-size:2.4rem; opacity:0.3;">{a_emoji}</span>
+                    </div>""", unsafe_allow_html=True)
+
+            with cinfo:
+                tech_label = a.get("technology", "")
+                st.markdown(f"""
+                <div style="margin-bottom:12px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <span class="cat-badge" style="background:{a_color}12; color:{a_color}; border-color:{a_color}40;">
+                        {a_emoji} {a.get('type','Pedale')}
+                    </span>
+                    {f'<span class="cat-badge" style="background:rgba(201,169,110,0.08); color:#C9A96E; border-color:rgba(201,169,110,0.3);">{tech_label}</span>' if tech_label else ''}
+                    <span style="font-family:'JetBrains Mono',monospace; font-size:0.75rem; color:#505050; letter-spacing:1px;">{a.get('year','') or 'N/D'}</span>
+                </div>
+                <div style="margin-bottom:14px;">
+                    <span style="font-family:'Playfair Display',serif; font-size:1.15rem; color:#F5F0E8; letter-spacing:1px; text-transform:uppercase; font-weight:500;">{a['brand']}</span>
+                    <span style="margin:0 8px; color:#C9A96E; font-size:0.9rem;">·</span>
+                    <span style="font-family:'Playfair Display',serif; font-size:1.25rem; color:#C9A96E; font-weight:600; letter-spacing:0.5px;">{a['model']}</span>
+                </div>
+                """, unsafe_allow_html=True)
+
+                a1t, a2t, a3t = st.tabs(["Info & Valore", "Specifiche", "🔧 Log"])
+                with a1t:
+                    c1, c2 = st.columns(2)
+                    c1.write(f"**Seriale:** `{a.get('serialNumber','N/D') or 'N/D'}`")
+                    c1.write(f"**Stato:** {a.get('condition','N/D')}")
+                    c1.write(f"**Acquisto:** {a.get('purchaseDate','N/D') or 'N/D'}")
+                    c2.write(f"**Prezzo:** {fmt_currency(a.get('pricePaid',0))} → **Valore:** {fmt_currency(a.get('marketValue',0))}")
+                    if a.get("location"):
+                        c2.write(f"**Posizione:** {a.get('location')}")
+                    if a.get("notes"):
+                        c2.write(f"**Note:** {a.get('notes')}")
+                with a2t:
+                    if a.get("wattage"):
+                        st.write(f"**Potenza / Dettagli:** {a.get('wattage')}")
+                    if a.get("trueBypass"):
+                        st.write(f"**True Bypass:** {a.get('trueBypass')}")
+                    if not a.get("wattage") and not a.get("trueBypass") and not a.get("technology"):
+                        st.caption("Nessuna specifica inserita.")
+                with a3t:
+                    log = a.get("maintenanceLog", [])
+                    if log:
+                        for entry in sorted(log, key=lambda x: x.get("date", ""), reverse=True):
+                            cost_html = f'<br/><span style="color:#C9A96E; font-family:JetBrains Mono,monospace; font-size:0.75rem;">€ {entry.get("cost",0)}</span>' if entry.get('cost') else ''
+                            st.markdown(f"""
+                            <div style="border-left:2px solid rgba(201,169,110,0.25); padding-left:12px; margin-bottom:10px; animation: slideIn 0.4s ease-out;">
+                                <span style="color:#F5F0E8; font-family:'Playfair Display',serif; font-size:0.8rem; letter-spacing:1px;"><b>{entry.get('date')}</b> — {entry.get('type','Intervento').upper()}</span><br/>
+                                <span style="color:#707070; font-size:0.78rem;">{entry.get('notes','')}</span>
+                                {cost_html}
+                            </div>
+                            """, unsafe_allow_html=True)
+                    else:
+                        st.caption("Nessun intervento registrato.")
+
+                    with st.expander("➕ Aggiungi intervento"):
+                        with st.form(key=f"gear_log_form_{a['id']}"):
+                            l1, l2, l3 = st.columns(3)
+                            gl_date = l1.date_input("Data", value=datetime.now().date(), key=f"gld_{a['id']}")
+                            gl_type = l2.text_input("Tipo (es. Cambio valvole, Riparazione)", value="Manutenzione", key=f"glt_{a['id']}")
+                            gl_cost = l3.number_input("Costo €", 0, value=0, key=f"glc_{a['id']}")
+                            gl_notes = st.text_area("Note dettagliate", key=f"gln_{a['id']}")
+                            if st.form_submit_button("Aggiungi al log"):
+                                a["maintenanceLog"].append({
+                                    "date": gl_date.strftime("%Y-%m-%d"),
+                                    "type": gl_type,
+                                    "cost": gl_cost,
+                                    "notes": gl_notes
+                                })
+                                set_gear(gear)
+                                st.success("Intervento aggiunto!")
+                                st.rerun()
+
+                b1, b2, b3, b4 = st.columns(4)
+                if b1.button("✏️ Modifica", key=f"gedit_{a['id']}"):
+                    st.session_state.show_gear_form = True
+                    st.session_state.editing_gear_id = a["id"]
+                    st.rerun()
+                if b2.button("📄 Scheda", key=f"gcard_{a['id']}"):
+                    st.download_button("Scarica JSON", data=json.dumps(a, indent=2, ensure_ascii=False),
+                                       file_name=f"{a['brand']}_{a['model']}.json", mime="application/json",
+                                       key=f"gdl_{a['id']}")
+                if b3.button("💭 In Wishlist", key=f"gwish_{a['id']}"):
+                    wl = get_wishlist()
+                    wl.append({
+                        "id": f"w-{int(datetime.now().timestamp())}",
+                        "brand": a["brand"], "model": a["model"],
+                        "category": a.get("type", "Pedale"),
+                        "gearType": a.get("type", "Pedale"),
+                        "budget": a.get("marketValue", 0),
+                        "priority": "Media", "year": a.get("year", ""),
+                        "notes": "Dall'attrezzatura", "imagePath": a.get("imagePath", "")
+                    })
+                    set_wishlist(wl)
+                    st.success("Aggiunto alla wishlist!")
+                    st.rerun()
+                if b4.button("🗑️ Elimina", key=f"gdel_{a['id']}", type="primary"):
+                    if a.get("imagePath") and os.path.exists(a["imagePath"]):
+                        try: os.remove(a["imagePath"])
+                        except: pass
+                    set_gear([x for x in gear if x["id"] != a["id"]])
+                    st.rerun()
+
+            st.markdown('</div>', unsafe_allow_html=True)
+
+
+# ═══════════════════════════════════════════════════════════
+#  TAB 5: BASSMAN VINTAGE AMP
+# ═══════════════════════════════════════════════════════════

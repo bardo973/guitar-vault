@@ -213,6 +213,52 @@ def set_rock_theme(bg_image_path=None):
         box-shadow: 0 0 20px rgba(201,169,110,0.1), 0 4px 16px rgba(0,0,0,0.5) !important;
         border-color: rgba(201,169,110,0.5) !important;
     }}
+    /* Etichette dei bottoni leggibili (ereditano il colore del bottone) */
+    .stButton > button p,
+    .stButton > button span,
+    .stButton > button div {{
+        color: inherit !important;
+        font-family: 'Inter', sans-serif !important;
+        letter-spacing: 1.6px !important;
+    }}
+    .stButton > button[kind="primary"] p {{
+        color: {IVORY} !important;
+    }}
+
+    /* Download e uploader in tema scuro (prima erano bianchi) */
+    div[data-testid="stDownloadButton"] button,
+    div[data-testid="stFileUploader"] button,
+    section[data-testid="stFileUploaderDropzone"] button {{
+        background: {SURFACE} !important;
+        color: {SILVER} !important;
+        border: 1px solid rgba(201,169,110,0.18) !important;
+        border-radius: 4px !important;
+        font-family: 'Inter', sans-serif !important;
+        letter-spacing: 2px !important;
+        text-transform: uppercase !important;
+        font-size: 0.72rem !important;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.35) !important;
+    }}
+    div[data-testid="stDownloadButton"] button:hover,
+    div[data-testid="stFileUploader"] button:hover,
+    section[data-testid="stFileUploaderDropzone"] button:hover {{
+        border-color: rgba(201,169,110,0.45) !important;
+        color: {IVORY} !important;
+    }}
+    div[data-testid="stDownloadButton"] button p,
+    div[data-testid="stFileUploader"] button p,
+    section[data-testid="stFileUploaderDropzone"] button p {{
+        color: inherit !important;
+    }}
+    section[data-testid="stFileUploaderDropzone"] {{
+        background: rgba(26,26,26,0.75) !important;
+        border: 1px solid rgba(201,169,110,0.10) !important;
+        border-radius: 6px !important;
+    }}
+    section[data-testid="stFileUploaderDropzone"] small,
+    section[data-testid="stFileUploaderDropzone"] span {{
+        color: #7A7A7A !important;
+    }}
 
     /* Card / Container — vetro scuro elegante */
     div[data-testid="stVerticalBlock"] > div[data-testid="stVerticalBlockBorderWrapper"] {{
@@ -304,12 +350,59 @@ def set_rock_theme(bg_image_path=None):
     img {{ 
         border-radius: 4px !important; 
         border: 1px solid rgba(201,169,110,0.06) !important;
-        transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1) !important;
+        transition: transform 0.45s cubic-bezier(0.22, 0.61, 0.36, 1), filter 0.35s ease !important;
     }}
-    img:hover {{
-        transform: scale(1.01);
-        box-shadow: 0 8px 20px rgba(0,0,0,0.4) !important;
-        border-color: rgba(201,169,110,0.12) !important;
+
+    /* ═══════════════════════════════════════════════════════
+       LENTE DI INGRANDIMENTO 200% (passa il mouse sulla foto)
+       ═══════════════════════════════════════════════════════ */
+    div[data-testid="stImage"],
+    div[data-testid="stImageContainer"],
+    div[data-testid="stImage"] > div {{
+        overflow: hidden !important;
+        border-radius: 6px !important;
+        position: relative !important;
+        background: #0B0B0B !important;
+        isolation: isolate;
+    }}
+
+    div[data-testid="stImage"] img,
+    div[data-testid="stImageContainer"] img {{
+        transform-origin: center center !important;
+        will-change: transform;
+        cursor: zoom-in !important;
+        border-radius: 6px !important;
+        display: block !important;
+    }}
+
+    /* Zoom ×2 con leggero movimento "lente" */
+    div[data-testid="stImage"]:hover img,
+    div[data-testid="stImageContainer"]:hover img {{
+        transform: scale(2) !important;
+        cursor: zoom-in !important;
+        border-color: rgba(201,169,110,0.35) !important;
+        box-shadow: 0 0 0 1px rgba(201,169,110,0.35), 0 14px 40px rgba(0,0,0,0.7) !important;
+        filter: brightness(1.04) contrast(1.06);
+    }}
+
+    /* Halo da lente */
+    div[data-testid="stImage"]::after,
+    div[data-testid="stImageContainer"]::after {{
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 6px;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.35s ease;
+        box-shadow: inset 0 0 0 1px rgba(201,169,110,0.45),
+                    inset 0 0 60px rgba(0,0,0,0.45);
+        background: radial-gradient(circle at 50% 45%, rgba(255,255,255,0.10), transparent 58%);
+        z-index: 2;
+    }}
+    div[data-testid="stImage"]:hover::after,
+    div[data-testid="stImageContainer"]:hover::after {{
+        opacity: 1;
     }}
 
     /* Badge categorie */
@@ -461,7 +554,9 @@ GEAR_CONDITIONS = ["Nuovo", "Ottimo", "Buono", "Usurato", "Da riparare"]
 # ─── Gestione Dati con Migrazione Legacy ───
 def load_data():
     if not os.path.exists(DB_FILE):
-        payload = {"guitars": DEFAULT_GUITARS, "wishlist": DEFAULT_WISHLIST, "gear": DEFAULT_GEAR}
+        payload = normalize_ids({"guitars": [dict(g) for g in DEFAULT_GUITARS],
+                                 "wishlist": list(DEFAULT_WISHLIST),
+                                 "gear": list(DEFAULT_GEAR)})
         save_data(payload)
         return payload
     try:
@@ -471,7 +566,7 @@ def load_data():
             for g in raw:
                 if "category" not in g: g["category"] = "Elettrica"
                 if "maintenanceLog" not in g: g["maintenanceLog"] = []
-            payload = {"guitars": raw, "wishlist": DEFAULT_WISHLIST, "gear": DEFAULT_GEAR}
+            payload = normalize_ids({"guitars": raw, "wishlist": [], "gear": []})
             save_data(payload)
             return payload
         if "guitars" not in raw: raw["guitars"] = []
@@ -484,9 +579,10 @@ def load_data():
             if "imagePath" not in w: w["imagePath"] = ""
             if "gearType" not in w: w["gearType"] = "Chitarra"
         raw["gear"] = [migrate_gear_item(x) for x in raw.get("gear", [])]
-        return raw
+        return normalize_ids(raw)
     except Exception:
-        return {"guitars": DEFAULT_GUITARS, "wishlist": DEFAULT_WISHLIST, "gear": DEFAULT_GEAR}
+        return normalize_ids({"guitars": [dict(g) for g in DEFAULT_GUITARS],
+                              "wishlist": [], "gear": []})
 
 def migrate_gear_item(x):
     """Garantisce che ogni pezzo di attrezzatura abbia tutti i campi previsti."""
@@ -515,6 +611,30 @@ def save_image(uploaded_file, item_id, prefix=""):
         img.save(file_path)
         return file_path
     return ""
+
+def normalize_ids(payload):
+    """Garantisce un id univoco a ogni elemento (evita errori di chiavi duplicate
+    dopo un ripristino da backup con id mancanti o ripetuti)."""
+    seen = set()
+    for key, prefix in (("guitars", "g"), ("wishlist", "w"), ("gear", "a")):
+        items = payload.get(key) or []
+        if not isinstance(items, list):
+            items = []
+        for i, item in enumerate(items):
+            if not isinstance(item, dict):
+                items[i] = {}
+                item = items[i]
+            iid = str(item.get("id") or "").strip()
+            if (not iid) or (iid in seen):
+                iid = f"{prefix}-{int(datetime.now().timestamp())}-{i}"
+            seen.add(iid)
+            item["id"] = iid
+            if "imagePath" not in item:
+                item["imagePath"] = ""
+            if "maintenanceLog" not in item:
+                item["maintenanceLog"] = []
+        payload[key] = items
+    return payload
 
 # Inizializzazione Session State
 if "db" not in st.session_state:
@@ -597,6 +717,192 @@ def maintenance_status(g):
 def fmt_currency(v):
     return f"€ {int(v):,}"
 
+# ══════════════════════════════════════════════════════════
+#  FOTO — RISOLUZIONE PERCORSI (robusta dopo un ripristino)
+# ══════════════════════════════════════════════════════════
+def resolve_image_path(ip):
+    """Trova la foto anche se il percorso salvato nel backup non combacia."""
+    if not ip:
+        return ""
+    ip = str(ip).replace("\\", "/")
+    base = os.path.basename(ip)
+    for cand in (ip, os.path.join(UPLOAD_DIR, base), base):
+        try:
+            if cand and os.path.exists(cand):
+                return cand
+        except Exception:
+            continue
+    return ""
+
+# ══════════════════════════════════════════════════════════
+#  IA — CONFRONTO INTELLIGENTE (tutto in locale, senza internet)
+# ══════════════════════════════════════════════════════════
+CONDITION_SCORE = {
+    "Nuovo": 100, "Mint": 100, "Ottimo": 88, "Buono": 72,
+    "Usurato": 55, "Relic / Usurato": 58, "Da riparare": 25, "Da restaurare": 25,
+}
+SPEC_FIELDS = ["body", "neckWood", "fretboard", "pickups", "hardware",
+               "stringGauge", "serialNumber", "factory"]
+
+
+def _clamp(v, lo=0.0, hi=100.0):
+    return max(lo, min(hi, v))
+
+
+def _gain_pct(g):
+    paid = float(g.get("pricePaid", 0) or 0)
+    val = float(g.get("marketValue", 0) or 0)
+    if paid <= 0:
+        return 0.0
+    return (val - paid) / paid * 100.0
+
+
+def ai_profile(g):
+    """Punteggi 0-100 su cui si basa il confronto IA."""
+    gain = _gain_pct(g)
+    d = days_since(g.get("lastSetup"))
+    filled = sum(1 for f in SPEC_FIELDS if str(g.get(f, "") or "").strip())
+    return {
+        "invest": _clamp(50 + gain * 1.5),          # +33% -> 100
+        "maint": _clamp(100 - d * 0.55),            # 0 gg -> 100, 180 gg -> 0
+        "cond": _clamp(CONDITION_SCORE.get(g.get("condition", ""), 70)),
+        "complete": _clamp(filled / len(SPEC_FIELDS) * 100),
+        "gain": gain,
+        "days": d,
+        "filled": filled,
+        "paid": float(g.get("pricePaid", 0) or 0),
+        "value": float(g.get("marketValue", 0) or 0),
+    }
+
+
+def ai_compare(g1, g2):
+    """Confronto automatico: punteggi, verdetto e consigli pratici."""
+    p1, p2 = ai_profile(g1), ai_profile(g2)
+    vmax = max(p1["value"], p2["value"], 1.0)
+    p1["relative"] = p1["value"] / vmax * 100.0
+    p2["relative"] = p2["value"] / vmax * 100.0
+
+    weights = {"invest": 0.30, "maint": 0.25, "cond": 0.20,
+               "relative": 0.15, "complete": 0.10}
+    s1 = sum(p1[k] * w for k, w in weights.items())
+    s2 = sum(p2[k] * w for k, w in weights.items())
+
+    name1 = f"{g1.get('brand','')} {g1.get('model','')}".strip()
+    name2 = f"{g2.get('brand','')} {g2.get('model','')}".strip()
+
+    # ─── Verdetto discorsivo ───
+    intro = []
+    if abs(s1 - s2) < 2:
+        intro.append(
+            f"Pareggio tecnico: <b>{name1}</b> e <b>{name2}</b> valgono quasi lo stesso "
+            f"({s1:.0f} contro {s2:.0f} punti). La scelta dipende da cosa cerchi: "
+            f"investimento, suonabilità o valore assoluto."
+        )
+    else:
+        win, lose = (name1, name2) if s1 > s2 else (name2, name1)
+        hi, lo = (s1, s2) if s1 > s2 else (s2, s1)
+        intro.append(
+            f"<b>{win}</b> vince il confronto con <b>{hi:.0f}</b> punti contro <b>{lo:.0f}</b> "
+            f"di {lose}. Il vantaggio nasce dai punteggi qui sotto: non è solo una questione di prezzo."
+        )
+
+    # ─── Considerazioni automatiche ───
+    for g, p, name, other, po in ((g1, p1, name1, name2, p2), (g2, p2, name2, name1, p1)):
+        if p["days"] > 180:
+            intro.append(
+                f"🛠️ <b>{name}</b> non riceve un setup da {p['days']} giorni (oltre 6 mesi): "
+                f"prima di suonarla dal vivo conviene un setup o almeno un cambio corde."
+            )
+        if p["gain"] > 5 and p["paid"] > 0:
+            intro.append(f"📈 <b>{name}</b> sta tenendo il valore: +{p['gain']:.0f}% rispetto a quanto l'hai pagata.")
+        elif p["gain"] < -8 and p["paid"] > 0:
+            intro.append(f"📉 <b>{name}</b> è sotto il prezzo d'acquisto di {abs(p['gain']):.0f}%: valutala bene se pensi di rivenderla.")
+        if p["filled"] <= 2:
+            intro.append(f"📋 La scheda di <b>{name}</b> è ancora incompleta ({p['filled']}/{len(SPEC_FIELDS)} specifiche): compilarla rende i confronti futuri più precisi.")
+
+    # ─── Consigli finali ───
+    tips = []
+    ready1, ready2 = p1["maint"] * 0.6 + p1["cond"] * 0.4, p2["maint"] * 0.6 + p2["cond"] * 0.4
+    ready_win = name1 if ready1 >= ready2 else name2
+    tips.append(f"🎸 <b>Pronta da suonare subito:</b> {ready_win} (manutenzione + condizione migliori).")
+
+    inv_win = name1 if p1["invest"] >= p2["invest"] else name2
+    tips.append(f"💶 <b>Miglior investimento:</b> {inv_win} (resa migliore tra prezzo pagato e valore attuale).")
+
+    val_win = name1 if p1["value"] >= p2["value"] else name2
+    tips.append(f"🏆 <b>Valore più alto nel vault:</b> {val_win} ({fmt_currency(max(p1['value'], p2['value']))}).")
+
+    # ─── HTML ───
+    def bar(label, icon, a, b, fmt="punteggio"):
+        col_a = "#C9A96E" if a >= b else "#8B7355"
+        col_b = "#C9A96E" if b >= a else "#8B7355"
+        return (
+            '<div style="margin-bottom:14px;">'
+            '<div style="display:flex; justify-content:space-between; font-family:Inter,sans-serif; font-size:0.72rem; letter-spacing:1.2px; color:#9A9A9A; text-transform:uppercase; margin-bottom:6px;">'
+            f'<span>{icon} {label}</span>'
+            f'<span style="font-family:JetBrains Mono,monospace; color:#C8C8C8;">{a:.0f} · {b:.0f}</span>'
+            '</div>'
+            '<div style="display:flex; gap:6px;">'
+            f'<div style="flex:1; height:6px; background:#111; border-radius:3px; overflow:hidden;"><div style="width:{a:.0f}%; height:100%; background:{col_a}; border-radius:3px;"></div></div>'
+            f'<div style="flex:1; height:6px; background:#111; border-radius:3px; overflow:hidden;"><div style="width:{b:.0f}%; height:100%; background:{col_b}; border-radius:3px;"></div></div>'
+            '</div>'
+            '</div>'
+        )
+
+    score_band = (
+        '<div style="display:flex; gap:14px; flex-wrap:wrap; margin:6px 0 22px 0;">'
+        f'<div style="flex:1; min-width:180px; background:rgba(201,169,110,0.05); border:1px solid rgba(201,169,110,0.18); border-radius:8px; padding:14px 16px;">'
+        f'<div style="font-family:Inter,sans-serif; font-size:0.68rem; letter-spacing:1.6px; color:#8B7355; text-transform:uppercase;">{name1}</div>'
+        f'<div style="font-family:Playfair Display,serif; font-size:2rem; color:#C9A96E; line-height:1.2;">{s1:.0f}<span style="font-size:0.9rem; color:#707070;">/100</span></div>'
+        f'<div style="font-family:JetBrains Mono,monospace; font-size:0.72rem; color:#707070;">{fmt_currency(p1["value"])} · {p1["days"]} gg dal setup</div>'
+        '</div>'
+        f'<div style="flex:1; min-width:180px; background:rgba(201,169,110,0.05); border:1px solid rgba(201,169,110,0.18); border-radius:8px; padding:14px 16px;">'
+        f'<div style="font-family:Inter,sans-serif; font-size:0.68rem; letter-spacing:1.6px; color:#8B7355; text-transform:uppercase;">{name2}</div>'
+        f'<div style="font-family:Playfair Display,serif; font-size:2rem; color:#C9A96E; line-height:1.2;">{s2:.0f}<span style="font-size:0.9rem; color:#707070;">/100</span></div>'
+        f'<div style="font-family:JetBrains Mono,monospace; font-size:0.72rem; color:#707070;">{fmt_currency(p2["value"])} · {p2["days"]} gg dal setup</div>'
+        '</div>'
+        '</div>'
+    )
+
+    bars = (
+        bar("Valore & investimento", "💶", p1["invest"], p2["invest"])
+        + bar("Manutenzione", "🛠️", p1["maint"], p2["maint"])
+        + bar("Condizione", "⭐", p1["cond"], p2["cond"])
+        + bar("Valore nel vault", "🏆", p1["relative"], p2["relative"])
+        + bar("Completezza scheda", "📋", p1["complete"], p2["complete"])
+    )
+
+    legend = (
+        '<div style="display:flex; justify-content:space-between; font-family:Inter,sans-serif; font-size:0.66rem; color:#505050; letter-spacing:1px; margin-bottom:16px;">'
+        f'<span>◀ {name1}</span><span>{name2} ▶</span></div>'
+    )
+
+    text_html = "".join(
+        f'<p style="font-family:Inter,sans-serif; font-size:0.86rem; color:#C8C8C8; line-height:1.65; margin:0 0 10px 0;">{t}</p>'
+        for t in intro
+    )
+    tips_html = "".join(
+        f'<p style="font-family:Inter,sans-serif; font-size:0.84rem; color:#C8C8C8; line-height:1.6; margin:0 0 8px 0;">{t}</p>'
+        for t in tips
+    )
+
+    return (
+        '<div style="background:linear-gradient(160deg, rgba(26,26,26,0.98), rgba(15,15,15,0.98)); border:1px solid rgba(201,169,110,0.22); border-radius:10px; padding:22px 24px; margin-top:18px;">'
+        '<div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">'
+        '<span style="font-size:1.4rem;">🤖</span>'
+        '<span style="font-family:Playfair Display,serif; font-size:1.05rem; letter-spacing:2px; color:#F5F0E8; text-transform:uppercase;">Analisi IA del confronto</span>'
+        '</div>'
+        '<div style="font-family:JetBrains Mono,monospace; font-size:0.65rem; letter-spacing:1.5px; color:#505050; text-transform:uppercase; margin-bottom:18px;">Motore locale · nessun dato inviato online</div>'
+        + score_band
+        + '<div style="margin:0 0 18px 0;">' + text_html + '</div>'
+        + '<div style="height:1px; background:linear-gradient(90deg,transparent,rgba(201,169,110,0.25),transparent); margin:4px 0 18px;"></div>'
+        + legend + bars
+        + '<div style="background:rgba(201,169,110,0.04); border-left:2px solid #C9A96E; border-radius:4px; padding:12px 16px;">'
+        + '<div style="font-family:Inter,sans-serif; font-size:0.66rem; letter-spacing:1.6px; color:#C9A96E; text-transform:uppercase; margin-bottom:8px;">Consigli pratici</div>'
+        + tips_html + '</div>'
+        + '</div>'
+    )
+
 # ═══════════════════════════════════════════════════════════
 #  SIDEBAR
 # ═══════════════════════════════════════════════════════════
@@ -646,23 +952,23 @@ with st.sidebar:
             c = g.get("category", "Elettrica")
             cats[c] = cats.get(c, 0) + 1
         total_c = sum(cats.values())
-        chart_html = "<div style='margin-bottom:12px;'>"
+        _parts = ["<div style='margin-bottom:12px;'>"]
         for cat, count in sorted(cats.items(), key=lambda x: -x[1]):
             pct = count / total_c * 100
             col = CATEGORY_COLORS.get(cat, "#808080")
-            chart_html += f"""
-            <div style="margin-bottom:10px; animation: fadeInUp 0.5s ease-out;">
-                <div style="display:flex; justify-content:space-between; font-size:0.7rem; color:#C0C0C0; margin-bottom:4px; font-family:'Inter',sans-serif; letter-spacing:1px;">
-                    <span>{CATEGORY_EMOJI.get(cat, '🎸')} {cat.upper()}</span>
-                    <span style="font-family:'JetBrains Mono',monospace;">{count} ({pct:.0f}%)</span>
-                </div>
-                <div style="width:100%; height:4px; background:#0F0F0F; border-radius:2px; overflow:hidden;">
-                    <div style="width:{pct}%; height:100%; background:linear-gradient(90deg, {col}60, {col}); border-radius:2px; transition: width 1s ease-out;"></div>
-                </div>
-            </div>
-            """
-        chart_html += "</div>"
-        st.markdown(chart_html, unsafe_allow_html=True)
+            _parts.append(
+                '<div style="margin-bottom:10px;">'
+                '<div style="display:flex; justify-content:space-between; font-size:0.7rem; color:#C0C0C0; margin-bottom:4px; font-family:Inter,sans-serif; letter-spacing:1px;">'
+                f'<span>{CATEGORY_EMOJI.get(cat, "🎸")} {cat.upper()}</span>'
+                f'<span style="font-family:JetBrains Mono,monospace;">{count} ({pct:.0f}%)</span>'
+                '</div>'
+                '<div style="width:100%; height:4px; background:#0F0F0F; border-radius:2px; overflow:hidden;">'
+                f'<div style="width:{pct:.1f}%; height:100%; background:linear-gradient(90deg, {col}60, {col}); border-radius:2px;"></div>'
+                '</div>'
+                '</div>'
+            )
+        _parts.append("</div>")
+        st.markdown("".join(_parts), unsafe_allow_html=True)
 
         # Chart valore per marca
         st.caption("📊 Valore per Marca")
@@ -671,22 +977,22 @@ with st.sidebar:
             b = g.get("brand", "Altro")
             brands[b] = brands.get(b, 0) + g.get("marketValue", 0)
         max_val = max(brands.values()) if brands else 1
-        bchart_html = "<div style='margin-bottom:12px;'>"
+        _bparts = ["<div style='margin-bottom:12px;'>"]
         for i, (brand, val) in enumerate(sorted(brands.items(), key=lambda x: -x[1])):
             pct = val / max_val * 100
-            bchart_html += f"""
-            <div style="margin-bottom:10px; animation: fadeInUp 0.5s ease-out; animation-delay: {round(i*0.1, 1)}s;">
-                <div style="display:flex; justify-content:space-between; font-size:0.7rem; color:#C0C0C0; margin-bottom:4px; font-family:'Inter',sans-serif; letter-spacing:1px;">
-                    <span>{brand.upper()}</span>
-                    <span style="font-family:'JetBrains Mono',monospace;">{fmt_currency(val)}</span>
-                </div>
-                <div style="width:100%; height:4px; background:#0F0F0F; border-radius:2px; overflow:hidden;">
-                    <div style="width:{pct}%; height:100%; background:linear-gradient(90deg, #505050, #C9A96E, #E8D5B5); border-radius:2px; transition: width 1s ease-out;"></div>
-                </div>
-            </div>
-            """
-        bchart_html += "</div>"
-        st.markdown(bchart_html, unsafe_allow_html=True)
+            _bparts.append(
+                '<div style="margin-bottom:10px;">'
+                '<div style="display:flex; justify-content:space-between; font-size:0.7rem; color:#C0C0C0; margin-bottom:4px; font-family:Inter,sans-serif; letter-spacing:1px;">'
+                f'<span>{brand.upper()}</span>'
+                f'<span style="font-family:JetBrains Mono,monospace;">{fmt_currency(val)}</span>'
+                '</div>'
+                '<div style="width:100%; height:4px; background:#0F0F0F; border-radius:2px; overflow:hidden;">'
+                f'<div style="width:{pct:.1f}%; height:100%; background:linear-gradient(90deg, #505050, #C9A96E, #E8D5B5); border-radius:2px;"></div>'
+                '</div>'
+                '</div>'
+            )
+        _bparts.append("</div>")
+        st.markdown("".join(_bparts), unsafe_allow_html=True)
 
     st.markdown("---")
 
@@ -725,34 +1031,76 @@ with st.sidebar:
     st.caption(f"💾 {len(guitars)} chitarre + {len(get_gear())} pezzi attrezzatura + foto")
 
     # Ripristino
-    up_bak = st.file_uploader("📤 Ripristina ZIP", type=["zip"])
-    if up_bak is not None and st.button("Sostituisci Database", type="primary", use_container_width=True):
-        try:
-            zb = io.BytesIO(up_bak.read())
-            with zipfile.ZipFile(zb, 'r') as zf:
-                fl = zf.namelist()
-                jname = "vault_data.json" if "vault_data.json" in fl else [n for n in fl if n.endswith('.json')][0]
-                new_data = json.load(zf.open(jname))
-                if isinstance(new_data, list):
-                    new_data = {"guitars": new_data, "wishlist": [], "gear": []}
-                for g in new_data.get("guitars", []):
-                    if "category" not in g: g["category"] = "Elettrica"
-                    if "maintenanceLog" not in g: g["maintenanceLog"] = []
-                for w in new_data.get("wishlist", []):
-                    if "imagePath" not in w: w["imagePath"] = ""
-                    if "gearType" not in w: w["gearType"] = "Chitarra"
-                if "gear" not in new_data: new_data["gear"] = []
-                new_data["gear"] = [migrate_gear_item(x) for x in new_data.get("gear", [])]
-                for name in fl:
-                    if name.lower().endswith(('.jpg','.jpeg','.png','.webp')):
-                        with open(os.path.join(UPLOAD_DIR, os.path.basename(name)), 'wb') as fo:
-                            fo.write(zf.read(name))
+    # Messaggio di esito ripristino (sopravvive al rerun)
+    _restore_msg = st.session_state.pop("restore_msg", None)
+    if _restore_msg:
+        (st.success if _restore_msg[0] else st.error)(_restore_msg[1])
+
+    up_bak = st.file_uploader("📤 Ripristina ZIP", type=["zip"], key="restore_zip")
+    if up_bak is not None:
+        st.caption(f"File pronto: {up_bak.name}")
+        if st.button("Sostituisci Database", type="primary", use_container_width=True):
+            foto_ripristinate = 0
+            try:
+                zb = io.BytesIO(up_bak.read())
+                with zipfile.ZipFile(zb, 'r') as zf:
+                    fl = zf.namelist()
+                    jname = next((n for n in fl if os.path.basename(n).lower() == "vault_data.json"), None)
+                    if jname is None:
+                        jname = next((n for n in fl if n.lower().endswith(".json")), None)
+                    if jname is None:
+                        raise ValueError("nel file ZIP non c'è nessun file vault_data.json")
+
+                    new_data = json.load(zf.open(jname))
+                    if isinstance(new_data, list):
+                        new_data = {"guitars": new_data, "wishlist": [], "gear": []}
+                    if not isinstance(new_data, dict):
+                        raise ValueError("il contenuto del backup non è leggibile")
+
+                    for k in ("guitars", "wishlist", "gear"):
+                        if not isinstance(new_data.get(k), list):
+                            new_data[k] = []
+                    for g in new_data["guitars"]:
+                        if not isinstance(g, dict):
+                            continue
+                        if "category" not in g: g["category"] = "Elettrica"
+                        if "maintenanceLog" not in g: g["maintenanceLog"] = []
+                    for w in new_data["wishlist"]:
+                        if not isinstance(w, dict):
+                            continue
+                        if "imagePath" not in w: w["imagePath"] = ""
+                        if "gearType" not in w: w["gearType"] = "Chitarra"
+                    new_data["gear"] = [migrate_gear_item(x) for x in new_data["gear"] if isinstance(x, dict)]
+
+                    # Estrae le foto dallo ZIP nella cartella uploads
+                    for name in fl:
+                        base_name = os.path.basename(name)
+                        if name.lower().endswith(('.jpg', '.jpeg', '.png', '.webp')) and base_name:
+                            with open(os.path.join(UPLOAD_DIR, base_name), 'wb') as fo:
+                                fo.write(zf.read(name))
+                            foto_ripristinate += 1
+
+                # Collegamenti foto: riallinea i percorsi presenti nel backup
+                for coll in ("guitars", "wishlist", "gear"):
+                    for it in new_data.get(coll, []):
+                        rp = resolve_image_path(it.get("imagePath", ""))
+                        if rp:
+                            it["imagePath"] = rp
+
+                new_data = normalize_ids(new_data)
                 st.session_state.db = new_data
                 save_data(new_data)
-                st.success("✅ Ripristinato!")
+                st.session_state["restore_msg"] = (
+                    True,
+                    f"✅ Ripristinato: {len(new_data['guitars'])} chitarre · "
+                    f"{len(new_data['wishlist'])} wishlist · {len(new_data['gear'])} attrezzature · "
+                    f"{foto_ripristinate} foto"
+                )
                 st.rerun()
-        except Exception as e:
-            st.error(f"❌ Errore: {e}")
+            except zipfile.BadZipFile:
+                st.error("❌ Il file selezionato non è uno ZIP valido.")
+            except Exception as e:
+                st.error(f"❌ Ripristino non riuscito: {e}")
 
 # ═══════════════════════════════════════════════════════════
 #  HEADER
@@ -914,8 +1262,8 @@ with tab_rack:
             
             cimg, cinfo = st.columns([1, 3])
             with cimg:
-                ip = g.get("imagePath")
-                if ip and os.path.exists(ip):
+                ip = resolve_image_path(g.get("imagePath"))
+                if ip:
                     st.image(ip, use_container_width=True)
                 else:
                     st.markdown("""
@@ -1036,6 +1384,7 @@ with tab_rack:
 with tab_gallery:
     guitars = get_guitars()
     st.subheader("🖼️ Galleria Collezione")
+    st.caption("🔍 Passa il mouse su una foto: si ingrandisce al 200% con effetto lente.")
     if not guitars:
         st.info("Nessuna chitarra da mostrare.")
     else:
@@ -1050,8 +1399,8 @@ with tab_gallery:
             cols = st.columns(cols_per_row)
             for col_idx, (col, g) in enumerate(zip(cols, row)):
                 with col:
-                    ip = g.get("imagePath")
-                    has_img = ip and os.path.exists(ip)
+                    ip = resolve_image_path(g.get("imagePath"))
+                    has_img = bool(ip)
                     
                     # Effetto polaroid
                     st.markdown(f'<div class="polaroid stagger-{(col_idx % 6) + 1}">', unsafe_allow_html=True)
@@ -1162,11 +1511,11 @@ with tab_wishlist:
             with st.container(border=True):
                 st.markdown(f'<div class="{prio_class} stagger-{(i % 6) + 1}" style="padding: 4px; border-radius: 4px;">', unsafe_allow_html=True)
                 
-                has_img = w.get("imagePath") and os.path.exists(w.get("imagePath"))
+                has_img = bool(resolve_image_path(w.get("imagePath")))
                 if has_img:
                     cimg, cinfo = st.columns([1, 3])
                     with cimg:
-                        st.image(w["imagePath"], use_container_width=True)
+                        st.image(resolve_image_path(w["imagePath"]), use_container_width=True)
                 else:
                     cimg, cinfo = st.columns([1, 3])
                     with cimg:
@@ -1251,6 +1600,7 @@ with tab_wishlist:
 # ═══════════════════════════════════════════════════════════
 with tab_compare:
     st.subheader("⚖️ Confronta due strumenti")
+    st.caption("🔍 Passa il mouse sulle foto per la lente al 200%.")
     guitars = get_guitars()
     if len(guitars) < 2:
         st.info("Aggiungi almeno 2 chitarre per usare il confronto.")
@@ -1266,10 +1616,10 @@ with tab_compare:
             f1, f2 = st.columns(2)
             for col, g in zip([f1, f2], [g1, g2]):
                 with col:
-                    ip = g.get("imagePath")
-                    if ip and os.path.exists(ip):
+                    ip = resolve_image_path(g.get("imagePath"))
+                    if ip:
                         st.markdown(f'<div style="border-radius:4px; overflow:hidden; box-shadow: 0 8px 24px rgba(0,0,0,0.5);">', unsafe_allow_html=True)
-                        st.image(ip, use_container_width=True)
+                        st.image(ip, width=380)
                         st.markdown('</div>', unsafe_allow_html=True)
                     else:
                         st.markdown("""
@@ -1297,6 +1647,15 @@ with tab_compare:
                 col_v1.markdown(f"<span style='color:#F5F0E8; font-size:0.88rem; font-family:Inter,sans-serif;'>{v1}</span>", unsafe_allow_html=True)
                 col_v2.markdown(f"<span style='color:#F5F0E8; font-size:0.88rem; font-family:Inter,sans-serif;'>{v2}</span>", unsafe_allow_html=True)
                 st.markdown("<hr style='margin:4px 0; border:none; height:1px; background:linear-gradient(90deg,transparent,rgba(192,192,192,0.1),transparent);'>", unsafe_allow_html=True)
+
+            st.markdown("<br/>", unsafe_allow_html=True)
+            st.caption("🤖 Vuoi un parere in più? L'analisi IA confronta valore, manutenzione, condizione e completezza della scheda. Gira in locale: nessun dato esce dal computer.")
+            if st.button("🤖 Compara con la IA", type="primary", use_container_width=True,
+                         key=f"ai_cmp_{g1['id']}_{g2['id']}"):
+                st.session_state["ai_cmp_pair"] = [g1["id"], g2["id"]]
+
+            if st.session_state.get("ai_cmp_pair") == [g1["id"], g2["id"]]:
+                st.markdown(ai_compare(g1, g2), unsafe_allow_html=True)
         else:
             st.warning("Seleziona due strumenti diversi.")
 
@@ -1454,8 +1813,8 @@ with tab_gear:
             st.markdown(f'<div class="{stagger_class}">', unsafe_allow_html=True)
             cimg, cinfo = st.columns([1, 3])
             with cimg:
-                ip = a.get("imagePath")
-                if ip and os.path.exists(ip):
+                ip = resolve_image_path(a.get("imagePath"))
+                if ip:
                     st.image(ip, use_container_width=True)
                 else:
                     st.markdown(f"""

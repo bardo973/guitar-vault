@@ -5,7 +5,7 @@ import os
 import base64
 import io, zipfile
 from datetime import datetime, timedelta
-from PIL import Image
+from PIL import Image, ImageOps
 
 # ═══════════════════════════════════════════════════════════
 #  CONFIGURAZIONE PAGINA
@@ -354,7 +354,8 @@ def set_rock_theme(bg_image_path=None):
     }}
 
     /* ═══════════════════════════════════════════════════════
-       LENTE DI INGRANDIMENTO 200% (passa il mouse sulla foto)
+       FOTO CON LENTE DINAMICA
+       (il cerchio segue il mouse e mostra il dettaglio 1:1)
        ═══════════════════════════════════════════════════════ */
     div[data-testid="stImage"],
     div[data-testid="stImageContainer"],
@@ -363,46 +364,21 @@ def set_rock_theme(bg_image_path=None):
         border-radius: 6px !important;
         position: relative !important;
         background: #0B0B0B !important;
-        isolation: isolate;
     }}
 
     div[data-testid="stImage"] img,
     div[data-testid="stImageContainer"] img {{
-        transform-origin: center center !important;
-        will-change: transform;
-        cursor: zoom-in !important;
         border-radius: 6px !important;
         display: block !important;
     }}
 
-    /* Zoom ×2 con leggero movimento "lente" */
-    div[data-testid="stImage"]:hover img,
-    div[data-testid="stImageContainer"]:hover img {{
-        transform: scale(2) !important;
-        cursor: zoom-in !important;
-        border-color: rgba(201,169,110,0.35) !important;
-        box-shadow: 0 0 0 1px rgba(201,169,110,0.35), 0 14px 40px rgba(0,0,0,0.7) !important;
-        filter: brightness(1.04) contrast(1.06);
-    }}
-
-    /* Halo da lente */
-    div[data-testid="stImage"]::after,
-    div[data-testid="stImageContainer"]::after {{
-        content: "";
-        position: absolute;
-        inset: 0;
-        border-radius: 6px;
-        pointer-events: none;
-        opacity: 0;
-        transition: opacity 0.35s ease;
-        box-shadow: inset 0 0 0 1px rgba(201,169,110,0.45),
-                    inset 0 0 60px rgba(0,0,0,0.45);
-        background: radial-gradient(circle at 50% 45%, rgba(255,255,255,0.10), transparent 58%);
-        z-index: 2;
-    }}
-    div[data-testid="stImage"]:hover::after,
-    div[data-testid="stImageContainer"]:hover::after {{
-        opacity: 1;
+    /* Il componente della foto non deve avere bordi/margini extra */
+    div[data-testid="stIFrame"],
+    iframe[title="streamlit_component"] {{
+        border: none !important;
+        border-radius: 6px !important;
+        overflow: hidden !important;
+        line-height: 0 !important;
     }}
 
     /* Badge categorie */
@@ -733,6 +709,171 @@ def resolve_image_path(ip):
         except Exception:
             continue
     return ""
+
+# ══════════════════════════════════════════════════════════
+#  FOTO CON LENTE DINAMICA
+#  Il cerchio della lente segue il mouse e mostra il dettaglio
+#  al 100% (pixel reali della foto) nel punto puntato.
+# ══════════════════════════════════════════════════════════
+@st.cache_data(show_spinner=False, max_entries=120)
+def _foto_base64(path, mtime, max_px=1600, quality=86):
+    """Legge la foto (raddrizzando l'orientamento della fotocamera) e la
+    prepara per la visualizzazione dentro la lente."""
+    try:
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode not in ("RGB", "L"):
+                im = im.convert("RGB")
+            w, h = im.size
+            lato = max(w, h)
+            if lato > max_px:
+                k = max_px / float(lato)
+                im = im.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=quality, optimize=True)
+        return base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return ""
+
+
+_FOTO_TEMPLATE = """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<style>
+  html,body{margin:0;padding:0;background:transparent;overflow:hidden;}
+  *{box-sizing:border-box;}
+  #wrap{position:relative;width:100%;height:__H__px;background:#0b0b0b;border-radius:6px;
+        overflow:hidden;display:flex;align-items:center;justify-content:center;}
+  #ph{max-width:100%;max-height:100%;width:auto;height:auto;display:block;
+      border-radius:6px;cursor:crosshair;transition:filter .22s ease;
+      -webkit-user-select:none;user-select:none;-webkit-user-drag:none;}
+  #wrap.on #ph{filter:brightness(.82) saturate(.95);}
+  #lens{position:absolute;left:0;top:0;width:0;height:0;border-radius:50%;
+        background-color:#000;background-repeat:no-repeat;opacity:0;pointer-events:none;
+        border:2px solid rgba(201,169,110,.9);
+        box-shadow:0 0 0 1px rgba(0,0,0,.75),0 16px 34px rgba(0,0,0,.7),
+                   inset 0 0 26px rgba(0,0,0,.5);
+        transition:opacity .16s ease;z-index:9;}
+  #wrap.on #lens{opacity:1;}
+  #hint{position:absolute;left:8px;bottom:8px;font:600 10px/1 Inter,Arial,sans-serif;
+        letter-spacing:1.4px;color:rgba(245,240,232,.62);background:rgba(0,0,0,.5);
+        padding:4px 8px;border-radius:10px;pointer-events:none;opacity:0;
+        transition:opacity .2s ease;}
+  #wrap.on #hint{opacity:1;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <img id="ph" src="data:image/jpeg;base64,__B64__" alt=""/>
+  <div id="lens"></div>
+  <div id="hint">LENTE __LABEL__</div>
+</div>
+<script>
+(function(){
+  var wrap=document.getElementById('wrap');
+  var img=document.getElementById('ph');
+  var lens=document.getElementById('lens');
+  var size=180, bgW=0, bgH=0, scale=1, ready=false;
+
+  function prep(){
+    if(!img.complete || !img.naturalWidth){ return; }
+    var r=img.getBoundingClientRect();
+    if(r.width<10 || r.height<10){ return; }
+    scale=Math.max(img.naturalWidth/r.width, 2.0);
+    bgW=r.width*scale; bgH=r.height*scale;
+    size=Math.min(Math.max(110, Math.min(210, r.width*0.58, r.height*0.8)), r.width, r.height);
+    lens.style.width=size+'px';
+    lens.style.height=size+'px';
+    lens.style.backgroundImage='url("'+img.src+'")';
+    lens.style.backgroundSize=bgW+'px '+bgH+'px';
+    ready=true;
+  }
+
+  function place(cx,cy){
+    var r=img.getBoundingClientRect();
+    if(!ready || !r.width){
+      prep();
+      r=img.getBoundingClientRect();
+      if(!ready || !r.width){ return; }
+    }
+    var x=cx-r.left, y=cy-r.top;
+    if(x<0 || y<0 || x>r.width || y>r.height){
+      wrap.classList.remove('on');
+      return;
+    }
+    var lx=Math.min(Math.max(x-size/2, 0), Math.max(0, r.width-size));
+    var ly=Math.min(Math.max(y-size/2, 0), Math.max(0, r.height-size));
+    var wr=wrap.getBoundingClientRect();
+    lens.style.left=(r.left-wr.left+lx)+'px';
+    lens.style.top=(r.top-wr.top+ly)+'px';
+    /* il punto puntato resta al centro della lente (senza uscire dalla foto) */
+    var bx=size/2-x*scale, by=size/2-y*scale;
+    bx=Math.min(0, Math.max(size-bgW, bx));
+    by=Math.min(0, Math.max(size-bgH, by));
+    lens.style.backgroundPosition=bx+'px '+by+'px';
+    wrap.classList.add('on');
+  }
+
+  function hide(){ wrap.classList.remove('on'); }
+
+  img.addEventListener('load',prep);
+  window.addEventListener('resize',function(){ ready=false; prep(); });
+  document.addEventListener('mouseleave',hide);
+  wrap.addEventListener('mouseenter',function(){ prep(); });
+  wrap.addEventListener('mouseleave',hide);
+  wrap.addEventListener('mousemove',function(e){ place(e.clientX,e.clientY); });
+  wrap.addEventListener('touchstart',function(e){
+    if(e.touches[0]){ place(e.touches[0].clientX,e.touches[0].clientY); }
+  },{passive:true});
+  wrap.addEventListener('touchmove',function(e){
+    if(e.touches[0]){ place(e.touches[0].clientX,e.touches[0].clientY); e.preventDefault(); }
+  },{passive:false});
+  wrap.addEventListener('touchend',function(){
+    setTimeout(function(){ wrap.classList.remove('on'); },1200);
+  });
+  if(img.complete){ prep(); }
+})();
+</script>
+</body>
+</html>"""
+
+
+def _embed_html(html, height):
+    """Inserisce il blocco HTML nella pagina (compatibile con le diverse
+    versioni di Streamlit: usa il metodo più recente quando disponibile)."""
+    try:
+        st.iframe(html, height=int(height))
+        return True
+    except Exception:
+        pass
+    try:
+        components.html(html, height=int(height))
+        return True
+    except Exception:
+        return False
+
+
+def foto_lente(path, height=200, label="100%"):
+    """Mostra la foto con una vera lente dinamica: il cerchio segue il
+    puntatore e ingrandisce il dettaglio mostrato al 100% (pixel reali).
+    Restituisce False se la foto non è disponibile."""
+    path = resolve_image_path(path)
+    if not path:
+        return False
+    try:
+        mtime = os.path.getmtime(path)
+    except Exception:
+        mtime = 0
+    b64 = _foto_base64(path, mtime)
+    if not b64:
+        return False
+    html = (_FOTO_TEMPLATE
+            .replace("__B64__", b64)
+            .replace("__H__", str(int(height)))
+            .replace("__LABEL__", str(label)))
+    return _embed_html(html, height)
+
 
 # ══════════════════════════════════════════════════════════
 #  IA — CONFRONTO INTELLIGENTE (tutto in locale, senza internet)
@@ -1263,11 +1404,9 @@ with tab_rack:
             cimg, cinfo = st.columns([1, 3])
             with cimg:
                 ip = resolve_image_path(g.get("imagePath"))
-                if ip:
-                    st.image(ip, use_container_width=True)
-                else:
+                if not (ip and foto_lente(ip, height=205)):
                     st.markdown("""
-                    <div style='height:180px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.8rem; border:1px dashed rgba(192,192,192,0.1);'>
+                    <div style='height:205px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.8rem; border:1px dashed rgba(192,192,192,0.1);'>
                         <span style="font-size:2rem; opacity:0.3;">🎸</span>
                     </div>""", unsafe_allow_html=True)
 
@@ -1384,7 +1523,7 @@ with tab_rack:
 with tab_gallery:
     guitars = get_guitars()
     st.subheader("🖼️ Galleria Collezione")
-    st.caption("🔍 Passa il mouse su una foto: si ingrandisce al 200% con effetto lente.")
+    st.caption("🔍 Lente dinamica: muovi il mouse sulla foto e il dettaglio al 100% ti segue punto per punto.")
     if not guitars:
         st.info("Nessuna chitarra da mostrare.")
     else:
@@ -1405,11 +1544,12 @@ with tab_gallery:
                     # Effetto polaroid
                     st.markdown(f'<div class="polaroid stagger-{(col_idx % 6) + 1}">', unsafe_allow_html=True)
                     
-                    if has_img:
-                        st.image(ip, use_container_width=True)
-                    else:
+                    if has_img and not foto_lente(ip, height=175):
+                        has_img = False
+
+                    if not has_img:
                         st.markdown("""
-                        <div style='height:160px; background:linear-gradient(145deg, #1a1a1a, #141414); display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.8rem;'>
+                        <div style='height:175px; background:linear-gradient(145deg, #1a1a1a, #141414); display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.8rem;'>
                             <span style="font-size:2.5rem; opacity:0.2;">🎸</span>
                         </div>""", unsafe_allow_html=True)
                     
@@ -1511,16 +1651,12 @@ with tab_wishlist:
             with st.container(border=True):
                 st.markdown(f'<div class="{prio_class} stagger-{(i % 6) + 1}" style="padding: 4px; border-radius: 4px;">', unsafe_allow_html=True)
                 
-                has_img = bool(resolve_image_path(w.get("imagePath")))
-                if has_img:
-                    cimg, cinfo = st.columns([1, 3])
-                    with cimg:
-                        st.image(resolve_image_path(w["imagePath"]), use_container_width=True)
-                else:
-                    cimg, cinfo = st.columns([1, 3])
-                    with cimg:
+                cimg, cinfo = st.columns([1, 3])
+                with cimg:
+                    _wip = resolve_image_path(w.get("imagePath"))
+                    if not (_wip and foto_lente(_wip, height=190)):
                         st.markdown("""
-                        <div style='height:140px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.75rem; border:1px dashed rgba(192,192,192,0.1);'>
+                        <div style='height:190px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.75rem; border:1px dashed rgba(192,192,192,0.1);'>
                             <span style="font-size:2rem; opacity:0.3;">💭</span>
                         </div>""", unsafe_allow_html=True)
 
@@ -1600,7 +1736,7 @@ with tab_wishlist:
 # ═══════════════════════════════════════════════════════════
 with tab_compare:
     st.subheader("⚖️ Confronta due strumenti")
-    st.caption("🔍 Passa il mouse sulle foto per la lente al 200%.")
+    st.caption("🔍 Lente dinamica: muovi il mouse sulle foto per vedere il dettaglio al 100%.")
     guitars = get_guitars()
     if len(guitars) < 2:
         st.info("Aggiungi almeno 2 chitarre per usare il confronto.")
@@ -1618,12 +1754,12 @@ with tab_compare:
                 with col:
                     ip = resolve_image_path(g.get("imagePath"))
                     if ip:
-                        st.markdown(f'<div style="border-radius:4px; overflow:hidden; box-shadow: 0 8px 24px rgba(0,0,0,0.5);">', unsafe_allow_html=True)
-                        st.image(ip, width=380)
+                        st.markdown('<div style="border-radius:4px; overflow:hidden; box-shadow: 0 8px 24px rgba(0,0,0,0.5);">', unsafe_allow_html=True)
+                        foto_lente(ip, height=300)
                         st.markdown('</div>', unsafe_allow_html=True)
                     else:
                         st.markdown("""
-                        <div style='height:240px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.9rem; border:1px dashed rgba(192,192,192,0.1);'>
+                        <div style='height:300px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; font-size:0.9rem; border:1px dashed rgba(192,192,192,0.1);'>
                             <span style="font-size:3rem; opacity:0.2;"></span>
                         </div>""", unsafe_allow_html=True)
 
@@ -1814,11 +1950,9 @@ with tab_gear:
             cimg, cinfo = st.columns([1, 3])
             with cimg:
                 ip = resolve_image_path(a.get("imagePath"))
-                if ip:
-                    st.image(ip, use_container_width=True)
-                else:
+                if not (ip and foto_lente(ip, height=195)):
                     st.markdown(f"""
-                    <div style='height:170px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; border:1px dashed rgba(192,192,192,0.1);'>
+                    <div style='height:195px; background:linear-gradient(145deg, #141414, #0f0f0f); border-radius:4px; display:flex; align-items:center; justify-content:center; color:#505050; border:1px dashed rgba(192,192,192,0.1);'>
                         <span style="font-size:2.4rem; opacity:0.3;">{a_emoji}</span>
                     </div>""", unsafe_allow_html=True)
 
